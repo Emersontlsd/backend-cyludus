@@ -736,4 +736,281 @@ A validação temporal está disponível pela API programática.
 O comando analyze:refund-logs ainda não aceita uma janela
 temporal como argumento.
 
+````
+
+## 21. Monitoramento de prazos das execuções de reconciliação
+
+### 21.1. Objetivo
+
+O monitoramento de prazos permite identificar execuções de
+reconciliação concluídas dentro do prazo, concluídas com atraso,
+pendentes ou ausentes após o vencimento.
+
+A análise utiliza um manifesto de execuções esperadas e os
+registros operacionais disponíveis.
+
+A funcionalidade é exclusivamente analítica e não executa
+reembolsos, alterações financeiras ou operações no banco de dados.
+
+### 21.2. Manifesto de execuções com prazos
+
+O manifesto mantém a versão 1 do schema e permite adicionar
+a propriedade opcional `expectedBy` às execuções esperadas.
+
+Exemplo:
+
+```json
+{
+  "schemaVersion": 1,
+  "expectedExecutions": [
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440000",
+      "expectedEvent": "REFUND_RECONCILIATION_COMPLETED",
+      "expectedBy": "2026-11-24T18:00:00.000Z"
+    }
+  ]
+}
+````
+
+Regras:
+
+- `executionId` deve ser um UUID v4 válido.
+- Identificadores duplicados não são permitidos.
+- Identificadores são normalizados para letras minúsculas.
+- `expectedEvent` é opcional.
+- `expectedBy` é opcional.
+- Quando informado, `expectedBy` deve ser um timestamp UTC válido.
+- O formato temporal exigido é `YYYY-MM-DDTHH:mm:ss.SSSZ`.
+- Datas inexistentes no calendário são rejeitadas.
+- A referência temporal deve ser informada explicitamente.
+- Manifestos sem prazos permanecem compatíveis.
+
+### 21.3. Classificações operacionais
+
+| Status            | Descrição                                            |
+| ----------------- | ---------------------------------------------------- |
+| ON_TIME           | Evento final registrado dentro do prazo.             |
+| LATE              | Evento final registrado após o prazo.                |
+| PENDING           | Evento final ausente, mas prazo ainda não vencido.   |
+| OVERDUE           | Evento final ausente após o vencimento do prazo.     |
+| INVALID_TIMESTAMP | Evento final com timestamp ausente ou inválido.      |
+| NO_DEADLINE       | Execução esperada sem prazo definido.                |
+| DUPLICATE_EVENT   | Mais de um evento final considerado para a execução. |
+
+Os eventos terminais considerados são:
+
+- REFUND_RECONCILIATION_COMPLETED
+- REFUND_RECONCILIATION_SKIPPED_LOCKED
+- REFUND_RECONCILIATION_FAILED
+
+Alertas não são considerados evidências independentes
+de execução.
+
+Eventos com timestamps válidos posteriores à referência
+são desconsiderados na análise de prazos.
+
+A ordem de prioridade das classificações é:
+
+1. DUPLICATE_EVENT.
+2. INVALID_TIMESTAMP.
+3. NO_DEADLINE.
+4. PENDING ou OVERDUE, quando não existe evento considerado.
+5. ON_TIME ou LATE, quando existe evento válido.
+
+### 21.4. Regras de aprovação
+
+A análise de prazos é reprovada quando existe pelo menos
+uma ocorrência de:
+
+- LATE
+- OVERDUE
+- INVALID_TIMESTAMP
+- DUPLICATE_EVENT
+
+As classificações ON_TIME, PENDING e NO_DEADLINE
+não representam problemas de prazo.
+
+Um evento registrado exatamente no prazo é considerado
+pontual.
+
+Uma execução sem evento permanece pendente quando a
+referência é exatamente igual ao prazo.
+
+O vencimento é caracterizado quando a referência
+ultrapassa o prazo.
+
+O atraso é calculado em milissegundos:
+
+- ON_TIME: zero.
+- LATE: timestamp do evento menos o prazo esperado.
+- OVERDUE: referência temporal menos o prazo esperado.
+- Demais classificações: null.
+
+### 21.5. Utilização programática
+
+O analisador está disponível em:
+
+`src/modules/monitoring/refund-reconciliation.deadline.js`
+
+Exemplo de utilização:
+
+```javascript
+import { analisarPrazosReconciliacao } from "./src/modules/monitoring/refund-reconciliation.deadline.js";
+
+const resultado = analisarPrazosReconciliacao(manifesto, registros, {
+  referencia: "2026-11-24T21:00:00.000Z",
+});
 ```
+
+A integração com os logs operacionais está disponível em:
+
+`src/modules/monitoring/refund-reconciliation.logs.js`
+
+Exemplo de utilização:
+
+```javascript
+import { analisarLogsComPrazosReconciliacao } from "./src/modules/monitoring/refund-reconciliation.logs.js";
+
+const resultado = analisarLogsComPrazosReconciliacao(conteudo, manifesto, {
+  referencia: "2026-11-24T21:00:00.000Z",
+});
+```
+
+O conteúdo deve ser fornecido como string contendo
+os registros operacionais em formato JSONL.
+
+A aprovação consolidada exige:
+
+- Integridade dos registros.
+- Aprovação da análise de prazos.
+- Ausência de linhas JSON inválidas detectadas pelo extrator.
+
+As funções de análise existentes permanecem disponíveis
+sem alterações em seus contratos.
+
+### 21.6. Estrutura do resultado
+
+O analisador de prazos retorna:
+
+- aprovado
+- referencia
+- totalEsperadas
+- totalProblemas
+- indicadores
+- resultados
+
+Exemplo:
+
+```json
+{
+  "aprovado": false,
+  "referencia": "2026-11-24T21:00:00.000Z",
+  "totalEsperadas": 5,
+  "totalProblemas": 2,
+  "indicadores": {
+    "ON_TIME": 1,
+    "LATE": 1,
+    "PENDING": 1,
+    "OVERDUE": 1,
+    "INVALID_TIMESTAMP": 0,
+    "NO_DEADLINE": 1,
+    "DUPLICATE_EVENT": 0
+  }
+}
+```
+
+O exemplo acima apresenta somente os indicadores consolidados.
+
+Cada item da propriedade `resultados` contém:
+
+- executionId
+- expectedBy
+- timestamp
+- status
+- atrasoMs
+
+A função integrada de análise de logs retorna:
+
+- aprovado
+- integridade
+- prazos
+- linhasIgnoradas
+- linhasInvalidas
+
+A propriedade `prazos` contém o resultado completo
+do analisador de prazos.
+
+### 21.7. Diferenças entre completude e pontualidade
+
+A análise de completude verifica a presença das execuções
+esperadas no conjunto de registros.
+
+A análise de pontualidade considera os prazos individuais
+e a referência temporal informada.
+
+Uma execução ausente pode ser classificada como
+MISSING_EXECUTION na análise de completude e PENDING
+na análise de prazos.
+
+A aprovação da análise de prazos não implica aprovação
+da análise de completude.
+
+Da mesma forma, um evento terminal FAILED pode ser
+classificado como ON_TIME.
+
+Pontualidade não representa sucesso financeiro.
+
+A correspondência entre o evento registrado e o
+expectedEvent deve ser verificada pelo analisador
+de completude.
+
+### 21.8. Limitações e garantias operacionais
+
+- A análise depende da qualidade e independência do manifesto.
+- A ausência de registros não comprova que uma execução
+  deixou efetivamente de acontecer.
+- A aprovação indica ausência de problemas detectados
+  pelas regras aplicadas.
+- Manifestos vazios ou sem prazos podem ser aprovados,
+  sem representar cobertura operacional suficiente.
+- A integridade considera todos os registros extraídos.
+- A análise de prazos considera eventos até a referência.
+- O resultado integrado não representa uma análise
+  retrospectiva integral.
+- A integração não substitui a validação de completude
+  ou de consistência temporal.
+- A funcionalidade ainda não está disponível pela CLI.
+- A identificação automática de tarefas que nunca iniciaram
+  depende de um identificador conhecido antes da execução.
+- Nenhuma operação financeira é realizada pelo analisador.
+- Nenhuma alteração no banco de dados é realizada.
+
+### 21.9. Cobertura de testes
+
+Os testes unitários estão disponíveis em:
+
+`tests/refund-reconciliation.deadline.test.js`
+
+Os testes de integração estão disponíveis em:
+
+`tests/refund-reconciliation.logs.test.js`
+
+O manifesto de referência está disponível em:
+
+`tests/fixtures/refund-reconciliation.expected-deadlines.json`
+
+Cobertura validada nesta etapa:
+
+- 34 testes unitários do analisador de prazos.
+- 16 novos testes de integração com os logs.
+- 50 novos testes automatizados.
+- 123 testes aprovados nos cinco módulos relacionados.
+
+Execução dos testes específicos:
+
+```bash
+npx vitest run tests/refund-reconciliation.deadline.test.js tests/refund-reconciliation.logs.test.js --reporter=verbose
+```
+
+A funcionalidade não exige a ativação do executor
+de reconciliação.

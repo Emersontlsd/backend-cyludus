@@ -6,6 +6,7 @@ import {
   analisarArquivoLogsReconciliacao,
   analisarLogsComManifestoReconciliacao,
   analisarLogsComValidacaoTemporalReconciliacao,
+  analisarLogsComPrazosReconciliacao,
 } from "../src/modules/monitoring/refund-reconciliation.logs.js";
 
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -329,5 +330,242 @@ describe("Leitura operacional dos logs de reconciliação", () => {
     expect(resultado.integro).toBe(true);
     expect(resultado.totalEventos).toBe(1);
     expect(resultado.totalAlertas).toBe(1);
+  });
+
+  describe("Integração entre logs e monitoramento de prazos", () => {
+    const PRAZO = "2026-11-24T18:00:00.000Z";
+    const REFERENCIA = "2026-11-24T21:00:00.000Z";
+    const TIMESTAMP = "2026-11-24T17:45:00.000Z";
+
+    const manifesto = {
+      schemaVersion: 1,
+      expectedExecutions: [
+        {
+          executionId: ID,
+          expectedEvent: "REFUND_RECONCILIATION_COMPLETED",
+          expectedBy: PRAZO,
+        },
+      ],
+    };
+
+    const eventoComTimestamp = {
+      ...evento,
+      timestamp: TIMESTAMP,
+    };
+
+    const alertaComTimestamp = {
+      ...alerta,
+      timestamp: TIMESTAMP,
+    };
+
+    const opcoes = {
+      referencia: REFERENCIA,
+    };
+
+    it("aprova logs íntegros com execução dentro do prazo", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo(eventoComTimestamp, alertaComTimestamp),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(true);
+      expect(resultado.integridade.integro).toBe(true);
+      expect(resultado.prazos.aprovado).toBe(true);
+      expect(resultado.prazos.indicadores.ON_TIME).toBe(1);
+      expect(resultado.prazos.totalProblemas).toBe(0);
+      expect(resultado.linhasInvalidas).toBe(0);
+      expect(resultado.linhasIgnoradas).toBe(0);
+    });
+
+    it("reprova execução concluída com atraso", () => {
+      const timestamp = "2026-11-24T18:30:00.000Z";
+
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo({ ...evento, timestamp }, { ...alerta, timestamp }),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(false);
+      expect(resultado.integridade.integro).toBe(true);
+      expect(resultado.prazos.aprovado).toBe(false);
+      expect(resultado.prazos.indicadores.LATE).toBe(1);
+      expect(resultado.prazos.resultados[0].atrasoMs).toBe(1800000);
+    });
+
+    it("reprova execução ausente com prazo vencido", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        "",
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(false);
+      expect(resultado.integridade.integro).toBe(true);
+      expect(resultado.prazos.indicadores.OVERDUE).toBe(1);
+      expect(resultado.prazos.resultados[0].atrasoMs).toBe(10800000);
+    });
+
+    it("aprova execução pendente antes do vencimento", () => {
+      const resultado = analisarLogsComPrazosReconciliacao("", manifesto, {
+        referencia: "2026-11-24T17:00:00.000Z",
+      });
+
+      expect(resultado.aprovado).toBe(true);
+      expect(resultado.prazos.indicadores.PENDING).toBe(1);
+      expect(resultado.prazos.totalProblemas).toBe(0);
+    });
+
+    it("reprova evento pontual sem alerta correspondente", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo(eventoComTimestamp),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(false);
+      expect(resultado.integridade.integro).toBe(false);
+      expect(resultado.prazos.aprovado).toBe(true);
+      expect(resultado.prazos.indicadores.ON_TIME).toBe(1);
+    });
+
+    it("reprova logs com JSON inválido", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo(eventoComTimestamp, alertaComTimestamp, "{json inválido"),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(false);
+      expect(resultado.integridade.integro).toBe(true);
+      expect(resultado.prazos.aprovado).toBe(true);
+      expect(resultado.linhasInvalidas).toBe(1);
+    });
+
+    it("preserva a contabilização de linhas ignoradas", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo(
+          "Iniciando reconciliação...",
+          { event: "OUTRO_EVENTO" },
+          eventoComTimestamp,
+          alertaComTimestamp,
+        ),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(true);
+      expect(resultado.linhasIgnoradas).toBe(2);
+      expect(resultado.linhasInvalidas).toBe(0);
+    });
+
+    it("reprova evento com timestamp ausente", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo(evento, alerta),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(false);
+      expect(resultado.prazos.indicadores.INVALID_TIMESTAMP).toBe(1);
+    });
+
+    it("reprova eventos finais duplicados", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo(
+          eventoComTimestamp,
+          eventoComTimestamp,
+          alertaComTimestamp,
+        ),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(false);
+      expect(resultado.integridade.integro).toBe(false);
+      expect(resultado.prazos.indicadores.DUPLICATE_EVENT).toBe(1);
+    });
+
+    it("ignora eventos futuros na análise de prazos", () => {
+      const timestamp = "2026-11-24T22:00:00.000Z";
+
+      const resultado = analisarLogsComPrazosReconciliacao(
+        gerarConteudo({ ...evento, timestamp }, { ...alerta, timestamp }),
+        manifesto,
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(false);
+      expect(resultado.integridade.integro).toBe(true);
+      expect(resultado.prazos.indicadores.OVERDUE).toBe(1);
+      expect(resultado.prazos.indicadores.LATE).toBe(0);
+    });
+
+    it("aceita manifesto com execução sem prazo definido", () => {
+      const resultado = analisarLogsComPrazosReconciliacao(
+        "",
+        {
+          schemaVersion: 1,
+          expectedExecutions: [
+            {
+              executionId: ID,
+            },
+          ],
+        },
+        opcoes,
+      );
+
+      expect(resultado.aprovado).toBe(true);
+      expect(resultado.prazos.indicadores.NO_DEADLINE).toBe(1);
+      expect(resultado.prazos.totalProblemas).toBe(0);
+    });
+
+    it("rejeita manifesto inválido", () => {
+      expect(() => analisarLogsComPrazosReconciliacao("", {}, opcoes)).toThrow(
+        TypeError,
+      );
+    });
+
+    it("rejeita referência inválida", () => {
+      expect(() =>
+        analisarLogsComPrazosReconciliacao("", manifesto, {
+          referencia: "invalida",
+        }),
+      ).toThrow(TypeError);
+    });
+
+    it("rejeita referência ausente", () => {
+      expect(() => analisarLogsComPrazosReconciliacao("", manifesto)).toThrow(
+        TypeError,
+      );
+    });
+
+    it("rejeita conteúdo que não seja string", () => {
+      expect(() =>
+        analisarLogsComPrazosReconciliacao(null, manifesto, opcoes),
+      ).toThrow(TypeError);
+    });
+
+    it("preserva o comportamento da análise de completude", () => {
+      const resultadoPrazos = analisarLogsComPrazosReconciliacao(
+        "",
+        manifesto,
+        {
+          referencia: "2026-11-24T17:00:00.000Z",
+        },
+      );
+
+      const resultadoCompletude = analisarLogsComManifestoReconciliacao(
+        "",
+        manifesto,
+      );
+
+      expect(resultadoPrazos.aprovado).toBe(true);
+      expect(resultadoPrazos.prazos.indicadores.PENDING).toBe(1);
+
+      expect(resultadoCompletude.aprovado).toBe(false);
+      expect(resultadoCompletude.completude.totalAusentes).toBe(1);
+    });
   });
 });

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "expectedExecutions": [
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440000",
+      "expectedEvent": "REFUND_RECONCILIATION_COMPLETED",
+      "expectedBy": "2026-11-24T18:00:00.000Z"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440001",
+      "expectedEvent": "REFUND_RECONCILIATION_SKIPPED_LOCKED",
+      "expectedBy": "2026-11-24T19:00:00.000Z"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440002",
+      "expectedEvent": "REFUND_RECONCILIATION_FAILED",
+      "expectedBy": "2026-11-24T20:00:00.000Z"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440003",
+      "expectedEvent": "REFUND_RECONCILIATION_COMPLETED",
+      "expectedBy": "2026-11-24T22:00:00.000Z"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440004",
+      "expectedEvent": "REFUND_RECONCILIATION_COMPLETED"
+    }
+  ]
+}

@@ -6,6 +6,8 @@ import { analisarCompletudeReconciliacao } from "./refund-reconciliation.complet
 
 import { analisarConsistenciaTemporalReconciliacao } from "./refund-reconciliation.temporal.js";
 
+import { analisarPrazosReconciliacao } from "./refund-reconciliation.deadline.js";
+
 const EVENTOS_RECONCILIACAO = new Set([
   "REFUND_RECONCILIATION_COMPLETED",
   "REFUND_RECONCILIATION_SKIPPED_LOCKED",
@@ -116,7 +118,6 @@ export function analisarLogsComManifestoReconciliacao(conteudo, manifesto) {
   };
 }
 
-
 export function analisarLogsComValidacaoTemporalReconciliacao(
   conteudo,
   janela,
@@ -134,10 +135,7 @@ export function analisarLogsComValidacaoTemporalReconciliacao(
   const completude =
     manifesto === null
       ? null
-      : analisarCompletudeReconciliacao(
-          manifesto,
-          extracao.registros,
-        );
+      : analisarCompletudeReconciliacao(manifesto, extracao.registros);
 
   return {
     aprovado:
@@ -149,6 +147,31 @@ export function analisarLogsComValidacaoTemporalReconciliacao(
     integridade,
     temporal,
     completude,
+
+    linhasIgnoradas: extracao.linhasIgnoradas,
+    linhasInvalidas: extracao.linhasInvalidas,
+  };
+}
+
+export function analisarLogsComPrazosReconciliacao(
+  conteudo,
+  manifesto,
+  { referencia } = {},
+) {
+  const extracao = extrairRegistrosReconciliacao(conteudo);
+
+  const integridade = analisarIntegridadeReconciliacao(extracao.registros);
+
+  const prazos = analisarPrazosReconciliacao(manifesto, extracao.registros, {
+    referencia,
+  });
+
+  return {
+    aprovado:
+      integridade.integro && prazos.aprovado && extracao.linhasInvalidas === 0,
+
+    integridade,
+    prazos,
 
     linhasIgnoradas: extracao.linhasIgnoradas,
     linhasInvalidas: extracao.linhasInvalidas,
