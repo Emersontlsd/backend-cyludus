@@ -1014,3 +1014,569 @@ npx vitest run tests/refund-reconciliation.deadline.test.js tests/refund-reconci
 
 A funcionalidade não exige a ativação do executor
 de reconciliação.
+
+## 22. Monitoramento de execuções agendadas e correlação operacional
+
+### 22.1. Objetivo
+
+O monitoramento de execuções agendadas permite correlacionar
+o planejamento operacional da reconciliação de reembolsos
+com os eventos terminais efetivamente registrados.
+
+A funcionalidade permite:
+
+- Identificar uma execução antes de seu início.
+- Correlacionar execuções planejadas com eventos e alertas.
+- Identificar execuções futuras e pendentes.
+- Detectar execuções sem evidência terminal após o prazo.
+- Detectar eventos anteriores ao horário planejado.
+- Detectar eventos registrados após o prazo esperado.
+- Consolidar integridade, completude, consistência temporal
+  e pontualidade.
+- Realizar análises retrospectivas com referência explícita.
+
+A funcionalidade não implementa um agendador automático.
+
+### 22.2. Identificador antecipado de execução
+
+O executor permite receber um executionId previamente
+definido por um componente externo.
+
+O módulo responsável pela validação está disponível em:
+
+`src/modules/monitoring/refund-reconciliation.execution-id.js`
+
+Funções disponíveis:
+
+- validarExecutionId
+- normalizarExecutionId
+- resolverExecutionId
+
+Regras:
+
+- O identificador deve ser um UUID v4 válido.
+- Identificadores válidos são normalizados para minúsculas.
+- Quando o identificador não é fornecido, um novo UUID v4
+  é gerado pelo executor.
+- Somente undefined representa ausência de identificador.
+- Valores nulos, vazios ou inválidos são rejeitados.
+- Identificadores inválidos não são substituídos
+  silenciosamente por novos identificadores.
+- Cada nova tentativa operacional deve possuir um
+  identificador próprio.
+
+O mesmo identificador é propagado ao evento terminal
+e ao alerta operacional correspondente.
+
+O executionId não representa autorização financeira
+nem substitui mecanismos de idempotência.
+
+### 22.3. Configuração por variável de ambiente
+
+O ponto de entrada do executor aceita a variável opcional:
+
+`REFUND_RECONCILIATION_EXECUTION_ID`
+
+Exemplo de configuração:
+
+```env
+ENABLE_REFUND_RECONCILIATION=false
+REFUND_RECONCILIATION_EXECUTION_ID=550e8400-e29b-41d4-a716-446655440010
+```
+
+O exemplo mantém a execução financeira desativada.
+
+Quando a variável de identificação estiver ausente,
+o executor gera um novo UUID v4, desde que a execução
+esteja devidamente autorizada.
+
+Quando estiver presente, seu valor deverá ser válido.
+
+Uma variável definida com valor vazio é considerada inválida.
+
+A autorização financeira é verificada antes da importação
+do executor financeiro pelo ponto de entrada.
+
+A presença de um executionId não autoriza a reconciliação.
+
+### 22.4. Manifesto de execuções agendadas
+
+O manifesto representa o planejamento independente
+das execuções esperadas.
+
+O planejamento deve ser registrado antes do disparo
+das respectivas execuções.
+
+Exemplo:
+
+```json
+{
+  "schemaVersion": 1,
+  "expectedExecutions": [
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440010",
+      "scheduledAt": "2026-11-26T18:00:00.000Z",
+      "expectedBy": "2026-11-26T18:30:00.000Z",
+      "expectedEvent": "REFUND_RECONCILIATION_COMPLETED"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440011",
+      "scheduledAt": "2026-11-26T19:00:00.000Z",
+      "expectedBy": "2026-11-26T19:30:00.000Z"
+    }
+  ]
+}
+```
+
+Propriedades:
+
+| Propriedade        | Obrigatória | Descrição                              |
+| ------------------ | ----------- | -------------------------------------- |
+| schemaVersion      | Sim         | Versão do contrato do manifesto.       |
+| expectedExecutions | Sim         | Lista de execuções planejadas.         |
+| executionId        | Sim         | Identificador UUID v4 da execução.     |
+| scheduledAt        | Sim         | Horário planejado para a execução.     |
+| expectedBy         | Sim         | Prazo esperado para o evento terminal. |
+| expectedEvent      | Não         | Evento terminal esperado.              |
+
+O manifesto não representa uma autorização de execução.
+
+### 22.5. Validação do planejamento
+
+O módulo responsável pela validação está disponível em:
+
+`src/modules/monitoring/refund-reconciliation.schedule.js`
+
+Função disponível:
+
+`validarManifestoAgendamentoReconciliacao`
+
+Regras:
+
+- O manifesto deve ser um objeto válido.
+- schemaVersion deve ser igual a 1.
+- expectedExecutions deve ser um array.
+- Cada execução deve possuir um UUID v4 válido.
+- Identificadores duplicados são rejeitados.
+- A comparação de identificadores considera sua
+  representação normalizada.
+- scheduledAt e expectedBy são obrigatórios.
+- Os timestamps devem utilizar o formato UTC
+  YYYY-MM-DDTHH:mm:ss.SSSZ.
+- Datas inexistentes no calendário são rejeitadas.
+- expectedBy deve ser estritamente posterior a scheduledAt.
+- expectedEvent, quando informado, deve representar
+  um evento terminal reconhecido.
+
+A validação retorna um novo manifesto normalizado,
+sem modificar o objeto original.
+
+Propriedades não reconhecidas são descartadas
+do manifesto normalizado.
+
+Manifestos vazios são permitidos.
+
+Manifestos antigos continuam disponíveis para utilização
+nos respectivos analisadores anteriores, mas não atendem
+ao novo contrato de agendamento quando não possuem
+os campos temporais obrigatórios.
+
+### 22.6. Correlação entre planejamento e execução
+
+O analisador operacional está disponível em:
+
+`src/modules/monitoring/refund-reconciliation.operational.js`
+
+Função disponível:
+
+`analisarOperacaoReconciliacao`
+
+A correlação é realizada por executionId.
+
+Os eventos terminais reconhecidos são:
+
+- REFUND_RECONCILIATION_COMPLETED
+- REFUND_RECONCILIATION_SKIPPED_LOCKED
+- REFUND_RECONCILIATION_FAILED
+
+Alertas são utilizados como evidências complementares
+de integridade operacional.
+
+Um alerta isolado não comprova a existência
+de um evento terminal.
+
+Registros operacionais sem identificadores válidos
+são considerados problemáticos pelo novo analisador.
+
+### 22.7. Classificações operacionais
+
+| Status            | Descrição                                                           |
+| ----------------- | ------------------------------------------------------------------- |
+| SCHEDULED         | Execução futura sem evento terminal observado.                      |
+| PENDING           | Execução dentro da janela planejada, sem evento terminal observado. |
+| ON_TIME           | Evento terminal registrado dentro da janela planejada.              |
+| LATE              | Evento terminal registrado após o prazo esperado.                   |
+| OVERDUE           | Evento terminal ausente após o vencimento do prazo.                 |
+| BEFORE_SCHEDULE   | Evento terminal registrado antes do horário planejado.              |
+| INVALID_TIMESTAMP | Evento terminal com timestamp ausente ou inválido.                  |
+| DUPLICATE_EVENT   | Mais de um evento terminal observado para a execução.               |
+
+A ordem de classificação considera:
+
+1. Existência de eventos terminais duplicados.
+2. Ausência de evento terminal.
+3. Validade do timestamp do evento.
+4. Ocorrência anterior ao horário planejado.
+5. Ocorrência dentro ou após o prazo esperado.
+
+Os limites temporais são inclusivos.
+
+Um evento registrado exatamente em scheduledAt
+ou expectedBy é considerado ON_TIME.
+
+Uma execução sem evento permanece PENDING quando
+a referência é exatamente igual a expectedBy.
+
+O vencimento ocorre somente quando a referência
+ultrapassa expectedBy.
+
+A classificação NO_DEADLINE não é utilizada neste
+analisador, pois o prazo é obrigatório.
+
+O atraso é representado em milissegundos:
+
+- ON_TIME: zero.
+- LATE: timestamp do evento menos expectedBy.
+- OVERDUE: referência menos expectedBy.
+- Demais classificações: null.
+
+### 22.8. Análise retrospectiva
+
+A referência temporal deve ser informada explicitamente.
+
+Exemplo:
+
+```javascript
+const referencia = "2026-11-26T20:45:00.000Z";
+```
+
+Registros com timestamps válidos posteriores à referência
+são excluídos do conjunto observado.
+
+Registros com timestamps ausentes ou inválidos
+não são descartados silenciosamente.
+
+Os analisadores integrados recebem o conjunto observado
+de registros, permitindo uma avaliação consistente
+em relação à referência informada.
+
+A análise retrospectiva considera os timestamps
+registrados nos eventos e alertas.
+
+Ela não representa uma reconstrução independente
+do momento em que cada registro foi efetivamente
+recebido ou armazenado.
+
+### 22.9. Integração com os analisadores existentes
+
+O analisador operacional consolida:
+
+- Integridade dos registros.
+- Completude das execuções esperadas.
+- Consistência temporal.
+- Monitoramento de prazos.
+- Correlação com o planejamento.
+
+Exemplo de utilização:
+
+```javascript
+import { analisarOperacaoReconciliacao } from "./src/modules/monitoring/refund-reconciliation.operational.js";
+
+const resultado = analisarOperacaoReconciliacao(manifesto, registros, {
+  referencia: "2026-11-26T20:45:00.000Z",
+});
+```
+
+Os relatórios individuais permanecem disponíveis
+no resultado consolidado.
+
+Problemas de completude relacionados exclusivamente
+à ausência de eventos de execuções SCHEDULED ou PENDING
+não provocam reprovação operacional.
+
+O relatório original de completude permanece inalterado.
+
+Consequentemente, a propriedade completude.completo
+pode ser false enquanto a propriedade aprovado
+do analisador operacional é true.
+
+### 22.10. Integração com conteúdo JSONL
+
+A integração está disponível em:
+
+`src/modules/monitoring/refund-reconciliation.logs.js`
+
+Função disponível:
+
+`analisarLogsComAgendamentoReconciliacao`
+
+Exemplo:
+
+```javascript
+import { analisarLogsComAgendamentoReconciliacao } from "./src/modules/monitoring/refund-reconciliation.logs.js";
+
+const resultado = analisarLogsComAgendamentoReconciliacao(conteudo, manifesto, {
+  referencia: "2026-11-26T20:45:00.000Z",
+});
+```
+
+O conteúdo deve ser fornecido como string.
+
+O extrator existente é utilizado para identificar
+os registros relacionados à reconciliação.
+
+São suportados:
+
+- Separadores de linha LF e CRLF.
+- Linhas vazias.
+- Mensagens informativas comuns.
+- Registros JSON de outros módulos.
+- Registros operacionais em ordem diferente
+  da ordem cronológica.
+
+Linhas JSON malformadas detectadas pelo extrator
+provocam reprovação do resultado integrado.
+
+O resultado retorna:
+
+- aprovado
+- operacional
+- linhasIgnoradas
+- linhasInvalidas
+
+A propriedade operacional contém o relatório completo
+do analisador operacional.
+
+### 22.11. Leitura de arquivos físicos
+
+A análise também pode ser realizada diretamente
+sobre arquivos JSONL.
+
+Função disponível:
+
+`analisarArquivoLogsComAgendamentoReconciliacao`
+
+Exemplo:
+
+```javascript
+import { analisarArquivoLogsComAgendamentoReconciliacao } from "./src/modules/monitoring/refund-reconciliation.logs.js";
+
+const resultado = await analisarArquivoLogsComAgendamentoReconciliacao(
+  "./logs/refund-reconciliation.jsonl",
+  manifesto,
+  {
+    referencia: "2026-11-26T20:45:00.000Z",
+  },
+);
+```
+
+O caminho apresentado é ilustrativo.
+
+A função:
+
+- Realiza leitura assíncrona.
+- Utiliza codificação UTF-8.
+- Reutiliza o analisador de conteúdo JSONL.
+- Rejeita caminhos inválidos.
+- Propaga erros de leitura.
+- Não cria arquivos de logs.
+- Não modifica o conteúdo original.
+
+A análise de arquivos físicos não exige
+a ativação do executor financeiro.
+
+### 22.12. Critérios de aprovação operacional
+
+As classificações permitidas são:
+
+- SCHEDULED
+- PENDING
+- ON_TIME
+
+As classificações problemáticas são:
+
+- LATE
+- OVERDUE
+- BEFORE_SCHEDULE
+- INVALID_TIMESTAMP
+- DUPLICATE_EVENT
+
+Também provocam reprovação os problemas detectados
+pelas validações integradas, incluindo:
+
+- Identificadores inválidos.
+- Eventos inconsistentes.
+- Eventos terminais inesperados.
+- Execuções não previstas no manifesto.
+- Alertas ausentes, órfãos ou duplicados.
+- Alertas inconsistentes com seus eventos.
+- Alertas temporalmente anteriores aos eventos.
+- Registros operacionais inválidos.
+
+A aprovação consolidada exige integridade,
+consistência temporal, aprovação dos prazos
+e ausência de problemas operacionais consolidados.
+
+Na integração JSONL, também é exigida a ausência
+de linhas JSON inválidas detectadas pelo extrator.
+
+A aprovação operacional não representa sucesso financeiro.
+
+Um evento FAILED ou SKIPPED_LOCKED pode ser pontual
+e operacionalmente consistente.
+
+Quando expectedEvent estiver definido, sua correspondência
+também será considerada na análise.
+
+### 22.13. Estrutura do resultado operacional
+
+O analisador operacional retorna:
+
+- aprovado
+- referencia
+- totalEsperadas
+- totalRegistrosRecebidos
+- totalRegistrosObservados
+- totalRegistrosFuturos
+- totalProblemas
+- indicadores
+- integridade
+- completude
+- temporal
+- prazos
+- problemas
+- resultados
+
+Cada item da propriedade resultados contém:
+
+- executionId
+- scheduledAt
+- expectedBy
+- expectedEvent
+- timestamp
+- event
+- status
+- atrasoMs
+
+Cada problema consolidado contém:
+
+- origem
+- tipo
+- executionId
+- detalhe
+
+As origens utilizadas são:
+
+- OPERATIONAL
+- INTEGRITY
+- COMPLETENESS
+- TEMPORAL
+
+A propriedade totalProblemas representa a quantidade
+de ocorrências diagnósticas consolidadas.
+
+Uma mesma falha pode ser identificada por mais
+de um analisador.
+
+Portanto, totalProblemas não representa necessariamente
+a quantidade de falhas independentes.
+
+### 22.14. Segurança, limitações e responsabilidades
+
+- O monitoramento não implementa um agendador automático.
+- O manifesto deve ser produzido independentemente
+  dos logs observados.
+- A validação do manifesto não realiza persistência.
+- A unicidade dos identificadores é verificada dentro
+  do manifesto analisado.
+- A reutilização entre manifestos independentes
+  não é verificada automaticamente.
+- A ausência de evento terminal não permite distinguir
+  uma execução nunca iniciada de uma execução interrompida.
+- A aprovação de um manifesto vazio não representa
+  cobertura operacional suficiente.
+- Execuções futuras e pendentes podem ser aprovadas
+  sem que todas as execuções tenham sido concluídas.
+- O executionId não substitui mecanismos de autorização,
+  concorrência ou idempotência.
+- Nenhuma política automática de novas tentativas
+  é implementada.
+- Nenhuma nova integração financeira é introduzida.
+- Nenhuma operação financeira é realizada pelo analisador.
+- Nenhuma alteração no banco de dados é realizada
+  pelo analisador.
+- A integração de agendamento ainda não está disponível
+  pela CLI de análise de logs.
+
+A configuração ENABLE_REFUND_RECONCILIATION deve
+permanecer desativada durante testes e análises
+que não exigem execução financeira real.
+
+### 22.15. Cobertura de testes automatizados
+
+Arquivos de testes específicos:
+
+- tests/refund-reconciliation.execution-id.test.js
+- tests/refund-reconciliation.schedule.test.js
+- tests/refund-reconciliation.operational.test.js
+- tests/refund-reconciliation.operational-logs.test.js
+- tests/refund-reconciliation.operational-file.test.js
+
+Testes complementares do executor:
+
+- tests/reconcile-refunds.script.test.js
+- tests/run-reconcile-refunds.test.js
+
+Manifesto utilizado como referência:
+
+`tests/fixtures/refund-reconciliation.scheduled-executions.json`
+
+Cobertura adicionada nesta etapa:
+
+| Grupo                                    | Novos testes |
+| ---------------------------------------- | -----------: |
+| Validação de identificadores             |           87 |
+| Validação do planejamento                |           99 |
+| Correlação no executor                   |           32 |
+| Ampliação dos testes do ponto de entrada |           16 |
+| Analisador operacional                   |           85 |
+| Integração JSONL                         |           47 |
+| Leitura de arquivos físicos              |           33 |
+| Total                                    |          399 |
+
+Resultados da regressão consolidada:
+
+- 165 testes de integração operacional aprovados.
+- 576 testes específicos de reconciliação aprovados.
+- 897 testes gerais aprovados.
+- 41 arquivos de testes aprovados.
+- Nenhum teste reprovado.
+- Nenhum teste pendente.
+
+Execução dos testes específicos:
+
+```bash
+npx vitest run refund-reconciliation reconcile-refunds.script.test.js run-reconcile-refunds.test.js --reporter=dot
+```
+
+Execução da regressão geral:
+
+```bash
+npm test -- --reporter=dot
+```
+
+Os testes utilizam registros simulados, manifestos
+de referência e arquivos temporários.
+
+A execução financeira real não é necessária
+para validar o monitoramento operacional.

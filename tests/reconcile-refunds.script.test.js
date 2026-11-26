@@ -813,3 +813,322 @@ describe("Executor de reconciliação de reembolsos", () => {
     expect(alerta.executionId).toBe(evento.executionId);
   });
 });
+
+describe("Correlação antecipada da reconciliação", () => {
+  const EXECUTION_ID =
+    "550e8400-e29b-41d4-a716-446655440010";
+
+  function extrairRegistros(registrador) {
+    return registrador.mock.calls
+      .map(([mensagem]) => {
+        try {
+          return JSON.parse(mensagem);
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+  }
+
+  it("preserva o executionId fornecido externamente", async () => {
+    const registrarInfo = vi.fn();
+
+    const reconciliar = vi.fn().mockResolvedValue({
+      verificados: 1,
+      reembolsados: 0,
+      semReembolso: 1,
+      naoConfirmados: 0,
+      erros: 0,
+    });
+
+    const codigo = await executarReconciliacao({
+      executionId: EXECUTION_ID,
+      reconciliar,
+      desconectar: vi.fn(),
+      registrarInfo,
+      registrarErro: vi.fn(),
+    });
+
+    const registros = extrairRegistros(registrarInfo);
+
+    const evento = registros.find(
+      (registro) =>
+        registro.event ===
+          "REFUND_RECONCILIATION_COMPLETED" &&
+        registro.status === "SUCCESS",
+    );
+
+    const alerta = registros.find(
+      (registro) =>
+        registro.source === "refund-reconciliation",
+    );
+
+    expect(codigo).toBe(0);
+    expect(reconciliar).toHaveBeenCalledOnce();
+
+    expect(evento).toBeDefined();
+    expect(alerta).toBeDefined();
+
+    expect(evento.executionId).toBe(EXECUTION_ID);
+    expect(alerta.executionId).toBe(EXECUTION_ID);
+  });
+
+  it("normaliza o executionId fornecido em maiúsculas", async () => {
+    const registrarInfo = vi.fn();
+
+    const codigo = await executarReconciliacao({
+      executionId: EXECUTION_ID.toUpperCase(),
+
+      reconciliar: vi.fn().mockResolvedValue({
+        bloqueado: true,
+      }),
+
+      desconectar: vi.fn(),
+      registrarInfo,
+      registrarErro: vi.fn(),
+    });
+
+    const registros = extrairRegistros(registrarInfo);
+
+    const evento = registros.find(
+      (registro) => registro.status === "SKIPPED",
+    );
+
+    const alerta = registros.find(
+      (registro) =>
+        registro.source === "refund-reconciliation",
+    );
+
+    expect(codigo).toBe(0);
+    expect(evento).toBeDefined();
+    expect(alerta).toBeDefined();
+
+    expect(evento.executionId).toBe(EXECUTION_ID);
+    expect(alerta.executionId).toBe(EXECUTION_ID);
+  });
+
+  it("preserva o executionId externo quando a reconciliação falha", async () => {
+    const registrarErro = vi.fn();
+
+    const codigo = await executarReconciliacao({
+      executionId: EXECUTION_ID,
+
+      reconciliar: vi.fn().mockRejectedValue(
+        new Error("Falha simulada"),
+      ),
+
+      desconectar: vi.fn(),
+      registrarInfo: vi.fn(),
+      registrarErro,
+    });
+
+    const registros = extrairRegistros(registrarErro);
+
+    const evento = registros.find(
+      (registro) => registro.status === "FAILED",
+    );
+
+    const alerta = registros.find(
+      (registro) =>
+        registro.source === "refund-reconciliation",
+    );
+
+    expect(codigo).toBe(1);
+    expect(evento).toBeDefined();
+    expect(alerta).toBeDefined();
+
+    expect(evento.executionId).toBe(EXECUTION_ID);
+    expect(alerta.executionId).toBe(EXECUTION_ID);
+  });
+
+  it.each([
+    null,
+    "",
+    "identificador-invalido",
+    123,
+    true,
+    {},
+    "550e8400-e29b-11d4-a716-446655440010",
+    "550e8400-e29b-71d4-a716-446655440010",
+    ` ${EXECUTION_ID}`,
+    `${EXECUTION_ID}\n`,
+  ])(
+    "rejeita executionId inválido: %j",
+    async (executionId) => {
+      const reconciliar = vi.fn();
+      const desconectar = vi.fn();
+      const registrarInfo = vi.fn();
+      const registrarErro = vi.fn();
+
+      const codigo = await executarReconciliacao({
+        executionId,
+        reconciliar,
+        desconectar,
+        registrarInfo,
+        registrarErro,
+      });
+
+      expect(codigo).toBe(1);
+
+      expect(reconciliar).not.toHaveBeenCalled();
+      expect(desconectar).not.toHaveBeenCalled();
+      expect(registrarInfo).not.toHaveBeenCalled();
+
+      expect(registrarErro).toHaveBeenCalledOnce();
+
+      expect(registrarErro).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Identificador de execução inválido",
+        ),
+      );
+
+      expect(
+        extrairRegistros(registrarErro),
+      ).toHaveLength(0);
+    },
+  );
+});
+
+describe("Autorização com correlação antecipada", () => {
+  const EXECUTION_ID =
+    "550e8400-e29b-41d4-a716-446655440010";
+
+  it("preserva a chamada convencional sem identificador", async () => {
+    const executar = vi.fn().mockResolvedValue(0);
+    const registrarErro = vi.fn();
+
+    const codigo = await iniciarReconciliacao({
+      autorizado: true,
+      executar,
+      registrarErro,
+    });
+
+    expect(codigo).toBe(0);
+    expect(executar).toHaveBeenCalledOnce();
+    expect(executar).toHaveBeenCalledWith();
+    expect(registrarErro).not.toHaveBeenCalled();
+  });
+
+  it("encaminha o identificador externo autorizado", async () => {
+    const executar = vi.fn().mockResolvedValue(0);
+    const registrarErro = vi.fn();
+
+    const codigo = await iniciarReconciliacao({
+      autorizado: true,
+      executionId: EXECUTION_ID,
+      executar,
+      registrarErro,
+    });
+
+    expect(codigo).toBe(0);
+    expect(executar).toHaveBeenCalledOnce();
+
+    expect(executar).toHaveBeenCalledWith({
+      executionId: EXECUTION_ID,
+    });
+
+    expect(registrarErro).not.toHaveBeenCalled();
+  });
+
+  it("normaliza o identificador antes de encaminhar", async () => {
+    const executar = vi.fn().mockResolvedValue(0);
+
+    const codigo = await iniciarReconciliacao({
+      autorizado: true,
+      executionId: EXECUTION_ID.toUpperCase(),
+      executar,
+      registrarErro: vi.fn(),
+    });
+
+    expect(codigo).toBe(0);
+
+    expect(executar).toHaveBeenCalledWith({
+      executionId: EXECUTION_ID,
+    });
+  });
+
+  it("propaga o código de falha do executor correlacionado", async () => {
+    const executar = vi.fn().mockResolvedValue(1);
+
+    const codigo = await iniciarReconciliacao({
+      autorizado: true,
+      executionId: EXECUTION_ID,
+      executar,
+      registrarErro: vi.fn(),
+    });
+
+    expect(codigo).toBe(1);
+    expect(executar).toHaveBeenCalledOnce();
+
+    expect(executar).toHaveBeenCalledWith({
+      executionId: EXECUTION_ID,
+    });
+  });
+
+  it.each([
+    undefined,
+    EXECUTION_ID,
+    "identificador-invalido",
+    null,
+    "",
+  ])(
+    "prioriza a autorização desativada para executionId: %j",
+    async (executionId) => {
+      const executar = vi.fn();
+      const registrarErro = vi.fn();
+
+      const codigo = await iniciarReconciliacao({
+        autorizado: false,
+        executionId,
+        executar,
+        registrarErro,
+      });
+
+      expect(codigo).toBe(1);
+      expect(executar).not.toHaveBeenCalled();
+      expect(registrarErro).toHaveBeenCalledOnce();
+
+      expect(registrarErro).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Reconciliação desativada",
+        ),
+      );
+    },
+  );
+
+  it.each([
+    null,
+    "",
+    "identificador-invalido",
+    123,
+    true,
+    {},
+    "550e8400-e29b-11d4-a716-446655440010",
+    "550e8400-e29b-71d4-a716-446655440010",
+    ` ${EXECUTION_ID}`,
+    `${EXECUTION_ID}\n`,
+  ])(
+    "bloqueia identificador inválido mesmo autorizado: %j",
+    async (executionId) => {
+      const executar = vi.fn();
+      const registrarErro = vi.fn();
+
+      const codigo = await iniciarReconciliacao({
+        autorizado: true,
+        executionId,
+        executar,
+        registrarErro,
+      });
+
+      expect(codigo).toBe(1);
+      expect(executar).not.toHaveBeenCalled();
+      expect(registrarErro).toHaveBeenCalledOnce();
+
+      expect(registrarErro).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Identificador de execução inválido",
+        ),
+      );
+    },
+  );
+});

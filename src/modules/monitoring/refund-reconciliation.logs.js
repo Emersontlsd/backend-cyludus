@@ -8,6 +8,8 @@ import { analisarConsistenciaTemporalReconciliacao } from "./refund-reconciliati
 
 import { analisarPrazosReconciliacao } from "./refund-reconciliation.deadline.js";
 
+import { analisarOperacaoReconciliacao } from "./refund-reconciliation.operational.js";
+
 const EVENTOS_RECONCILIACAO = new Set([
   "REFUND_RECONCILIATION_COMPLETED",
   "REFUND_RECONCILIATION_SKIPPED_LOCKED",
@@ -176,4 +178,44 @@ export function analisarLogsComPrazosReconciliacao(
     linhasIgnoradas: extracao.linhasIgnoradas,
     linhasInvalidas: extracao.linhasInvalidas,
   };
+}
+
+export function analisarLogsComAgendamentoReconciliacao(
+  conteudo,
+  manifesto,
+  { referencia } = {},
+) {
+  const extracao = extrairRegistrosReconciliacao(conteudo);
+
+  const operacional = analisarOperacaoReconciliacao(
+    manifesto,
+    extracao.registros,
+    { referencia },
+  );
+
+  return {
+    aprovado: operacional.aprovado && extracao.linhasInvalidas === 0,
+
+    operacional,
+
+    linhasIgnoradas: extracao.linhasIgnoradas,
+
+    linhasInvalidas: extracao.linhasInvalidas,
+  };
+}
+
+export async function analisarArquivoLogsComAgendamentoReconciliacao(
+  caminho,
+  manifesto,
+  { referencia } = {},
+) {
+  if (typeof caminho !== "string" || !caminho.trim()) {
+    throw new TypeError("Informe um caminho válido para o arquivo.");
+  }
+
+  const conteudo = await readFile(caminho, "utf8");
+
+  return analisarLogsComAgendamentoReconciliacao(conteudo, manifesto, {
+    referencia,
+  });
 }

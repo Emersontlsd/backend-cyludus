@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "expectedExecutions": [
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440010",
+      "scheduledAt": "2026-11-26T18:00:00.000Z",
+      "expectedBy": "2026-11-26T18:30:00.000Z"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440011",
+      "scheduledAt": "2026-11-26T19:00:00.000Z",
+      "expectedBy": "2026-11-26T19:30:00.000Z"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440012",
+      "scheduledAt": "2026-11-26T20:00:00.000Z",
+      "expectedBy": "2026-11-26T20:30:00.000Z"
+    },
+    {
+      "executionId": "550e8400-e29b-41d4-a716-446655440013",
+      "scheduledAt": "2026-11-26T21:00:00.000Z",
+      "expectedBy": "2026-11-26T21:30:00.000Z"
+    }
+  ]
+}

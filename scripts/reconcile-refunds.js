@@ -1,18 +1,32 @@
 import { prisma } from "../src/config/prisma.ts";
 
-import { randomUUID } from "node:crypto";
+import {
+  resolverExecutionId,
+  normalizarExecutionId,
+} from "../src/modules/monitoring/refund-reconciliation.execution-id.js";
 
 import { reconciliarReembolsosEmLote } from "../src/modules/payments/payment-refund.reconciliation-batch.js";
 
 import { registrarAlertaReconciliacao } from "../src/modules/monitoring/refund-reconciliation.alert.js";
 
 export async function executarReconciliacao({
+  executionId: executionIdFornecido,
   reconciliar = reconciliarReembolsosEmLote,
   desconectar = () => prisma.$disconnect(),
   registrarInfo = console.log,
   registrarErro = console.error,
 } = {}) {
-  const executionId = randomUUID();
+  let executionId;
+
+  try {
+    executionId = resolverExecutionId(executionIdFornecido);
+  } catch {
+    registrarErro(
+      "Identificador de execução inválido. Informe um UUID v4 válido.",
+    );
+
+    return 1;
+  }
   let codigoSaida = 0;
   let resultadoExecucao = "REFUND_RECONCILIATION_COMPLETED";
   let resumoExecucao = null;
@@ -98,7 +112,11 @@ export async function executarReconciliacao({
 }
 
 export async function iniciarReconciliacao({
-  autorizado = process.env.ENABLE_REFUND_RECONCILIATION === "true",
+  autorizado =
+    process.env.ENABLE_REFUND_RECONCILIATION === "true",
+
+  executionId,
+
   executar = executarReconciliacao,
   registrarErro = console.error,
 } = {}) {
@@ -110,5 +128,24 @@ export async function iniciarReconciliacao({
     return 1;
   }
 
-  return executar();
+  if (executionId === undefined) {
+    return executar();
+  }
+
+  let executionIdNormalizado;
+
+  try {
+    executionIdNormalizado =
+      normalizarExecutionId(executionId);
+  } catch {
+    registrarErro(
+      "Identificador de execução inválido. Informe um UUID v4 válido.",
+    );
+
+    return 1;
+  }
+
+  return executar({
+    executionId: executionIdNormalizado,
+  });
 }
