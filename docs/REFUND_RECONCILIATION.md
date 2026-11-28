@@ -736,8 +736,6 @@ A validação temporal está disponível pela API programática.
 O comando analyze:refund-logs ainda não aceita uma janela
 temporal como argumento.
 
-````
-
 ## 21. Monitoramento de prazos das execuções de reconciliação
 
 ### 21.1. Objetivo
@@ -770,7 +768,7 @@ Exemplo:
     }
   ]
 }
-````
+```
 
 Regras:
 
@@ -1515,8 +1513,11 @@ a quantidade de falhas independentes.
 - Nenhuma operação financeira é realizada pelo analisador.
 - Nenhuma alteração no banco de dados é realizada
   pelo analisador.
-- A integração de agendamento ainda não está disponível
-  pela CLI de análise de logs.
+- A análise de execuções agendadas está disponível
+  pela CLI de análise de logs no modo operacional,
+  conforme documentado na seção 23.
+- A CLI de análise não realiza o agendamento
+  nem a execução financeira da reconciliação.
 
 A configuração ENABLE_REFUND_RECONCILIATION deve
 permanecer desativada durante testes e análises
@@ -1580,3 +1581,1707 @@ de referência e arquivos temporários.
 
 A execução financeira real não é necessária
 para validar o monitoramento operacional.
+
+## 23. Relatório consolidado de monitoramento operacional
+
+### 23.1. Objetivo
+
+O relatório consolidado de monitoramento operacional
+tem como objetivo apresentar uma visão estruturada
+das execuções planejadas de reconciliação de reembolsos.
+
+A consolidação permite:
+
+- Identificar a situação das execuções planejadas.
+- Consolidar os estados operacionais.
+- Apresentar indicadores quantitativos.
+- Calcular indicadores percentuais.
+- Agrupar diagnósticos por origem.
+- Agrupar diagnósticos por tipo.
+- Preservar os detalhes da análise operacional.
+- Facilitar a interpretação automatizada dos resultados.
+- Disponibilizar resultados em formato JSON.
+- Permitir análises retrospectivas.
+- Apoiar futuras integrações de monitoramento.
+
+O relatório não executa a reconciliação financeira.
+
+Sua responsabilidade é exclusivamente consolidar
+e apresentar os resultados das análises existentes.
+
+### 23.2. Arquitetura da consolidação
+
+Módulo responsável:
+
+`src/modules/monitoring/refund-reconciliation.report.js`
+
+O módulo reutiliza as funções:
+
+- analisarLogsComAgendamentoReconciliacao
+- analisarArquivoLogsComAgendamentoReconciliacao
+
+Essas funções estão disponíveis no módulo:
+
+`src/modules/monitoring/refund-reconciliation.logs.js`
+
+O fluxo de processamento consiste em:
+
+1. Receber o conteúdo JSONL ou o caminho do arquivo.
+2. Receber o manifesto de execuções planejadas.
+3. Considerar a referência temporal da análise.
+4. Executar a análise operacional existente.
+5. Validar a estrutura do resultado recebido.
+6. Consolidar os contadores operacionais.
+7. Calcular os indicadores percentuais.
+8. Agrupar os diagnósticos.
+9. Preservar uma cópia independente da análise.
+10. Retornar o relatório consolidado.
+
+As regras de classificação operacional permanecem
+sob responsabilidade dos analisadores existentes.
+
+O módulo de relatório não substitui os mecanismos
+de integridade, completude, consistência temporal
+ou monitoramento de prazos.
+
+### 23.3. Funções públicas
+
+O módulo disponibiliza três funções públicas.
+
+#### Consolidação de uma análise existente
+
+`gerarRelatorioOperacionalReconciliacao(analise)`
+
+Recebe o resultado integrado da análise operacional
+de logs com agendamento.
+
+A estrutura esperada contém:
+
+- aprovado
+- operacional
+- linhasIgnoradas
+- linhasInvalidas
+
+A propriedade operacional deve conter o resultado
+produzido pelo analisador operacional.
+
+A função realiza a validação estrutural
+e retorna o relatório consolidado.
+
+A função é síncrona.
+
+Não realiza leitura de arquivos físicos.
+
+#### Consolidação a partir de conteúdo JSONL
+
+`gerarRelatorioLogsReconciliacao(conteudo, manifesto, { referencia })`
+
+Recebe:
+
+- Conteúdo JSONL em formato de string.
+- Manifesto de execuções planejadas.
+- Referência temporal da análise.
+
+A função reutiliza o analisador integrado de logs
+com agendamento e consolida o resultado produzido.
+
+A função é síncrona.
+
+#### Consolidação a partir de arquivo físico
+
+`gerarRelatorioArquivoReconciliacao(caminho, manifesto, { referencia })`
+
+Recebe:
+
+- Caminho do arquivo de logs JSONL.
+- Manifesto de execuções planejadas.
+- Referência temporal da análise.
+
+A função reutiliza o mecanismo existente
+de leitura assíncrona de arquivos.
+
+O conteúdo é interpretado utilizando UTF-8.
+
+A função retorna uma Promise contendo
+o relatório consolidado.
+
+Erros de leitura e de validação são propagados
+ao componente responsável pela chamada.
+
+Nenhuma das três funções realiza operações financeiras.
+
+### 23.4. Versionamento e identificação
+
+O relatório utiliza a propriedade schemaVersion
+para identificar a versão do seu contrato.
+
+Versão atual:
+
+`schemaVersion: 1`
+
+O identificador do relatório é:
+
+`REFUND_RECONCILIATION_OPERATIONAL_REPORT`
+
+Esse identificador é disponibilizado
+na propriedade event.
+
+O identificador representa o tipo de relatório.
+
+Não representa um evento terminal
+de execução da reconciliação.
+
+O versionamento do relatório é independente
+do versionamento do manifesto de execuções.
+
+A versão atual estabelece o contrato inicial
+do relatório consolidado.
+
+Alterações incompatíveis nesse contrato deverão
+ser consideradas em futuras revisões de versionamento.
+
+### 23.5. Estrutura do relatório consolidado
+
+O relatório possui oito propriedades principais.
+
+| Propriedade   | Tipo    | Responsabilidade                        |
+| ------------- | ------- | --------------------------------------- |
+| schemaVersion | number  | Versão do contrato                      |
+| event         | string  | Identificador do relatório              |
+| referencia    | string  | Referência temporal utilizada           |
+| aprovado      | boolean | Resultado integrado de aprovação        |
+| resumo        | object  | Contadores operacionais consolidados    |
+| indicadores   | object  | Indicadores percentuais                 |
+| diagnosticos  | object  | Agrupamento dos problemas identificados |
+| analise       | object  | Cópia independente da análise original  |
+
+A propriedade referencia utiliza o formato UTC:
+
+`YYYY-MM-DDTHH:mm:ss.sssZ`
+
+Exemplo:
+
+`2026-11-26T20:45:00.000Z`
+
+A referência representa o instante considerado
+na análise operacional.
+
+Não representa necessariamente o momento
+em que o relatório foi gerado.
+
+O relatório consolidado não adiciona uma propriedade
+timestamp variável ao seu nível principal.
+
+A propriedade analise preserva o resultado integrado,
+incluindo:
+
+- aprovado
+- operacional
+- linhasIgnoradas
+- linhasInvalidas
+
+Os detalhes dos analisadores existentes
+permanecem disponíveis nessa propriedade.
+
+### 23.6. Validação estrutural da análise
+
+Antes de gerar o relatório, o módulo valida
+a estrutura da análise operacional recebida.
+
+São verificadas:
+
+- Existência de um objeto de análise válido.
+- Existência de um objeto operacional válido.
+- Propriedades de aprovação booleanas.
+- Referência temporal UTC válida.
+- Existência dos contadores obrigatórios.
+- Existência dos oito indicadores operacionais.
+- Existência do array de resultados.
+- Existência do array de problemas.
+- Classificações operacionais reconhecidas.
+- Origens diagnósticas reconhecidas.
+- Tipos de diagnóstico não vazios.
+- Existência dos sub-relatórios obrigatórios.
+
+Os contadores validados devem ser números inteiros
+seguros e não negativos.
+
+Os sub-relatórios obrigatórios são:
+
+- integridade
+- completude
+- temporal
+- prazos
+
+Cada sub-relatório deve ser um objeto válido.
+
+A validação estrutural não reexecuta integralmente
+as regras internas dos sub-relatórios.
+
+A responsabilidade pela análise de domínio
+permanece nos analisadores existentes.
+
+Estruturas incompatíveis são rejeitadas
+por meio de TypeError.
+
+### 23.7. Consistência dos resultados consolidados
+
+Além da validação estrutural, o módulo verifica
+a consistência entre os contadores recebidos.
+
+A soma dos oito estados operacionais deve
+corresponder ao total de execuções esperadas.
+
+A quantidade de registros observados somada
+à quantidade de registros futuros deve corresponder
+ao total de registros recebidos.
+
+A quantidade de itens do array de resultados
+deve corresponder ao total de execuções esperadas.
+
+A distribuição das classificações no array
+de resultados deve corresponder aos indicadores
+operacionais recebidos.
+
+A quantidade de problemas consolidados deve
+corresponder ao contador totalProblemas.
+
+A aprovação integrada deve corresponder à expressão:
+
+```javascript
+operacional.aprovado && analise.linhasInvalidas === 0;
+```
+
+Divergências entre essas informações provocam
+a rejeição da geração do relatório.
+
+O módulo não corrige automaticamente
+resultados operacionais inconsistentes.
+
+A consolidação não recalcula integralmente
+a aprovação de domínio.
+
+O resultado de aprovação é preservado
+a partir da análise integrada validada.
+
+A aprovação do relatório não representa
+confirmação de sucesso financeiro.
+
+### 23.8. Resumo quantitativo
+
+A propriedade `resumo` apresenta 17 contadores
+consolidados da análise operacional.
+
+Todos os contadores são representados por números
+inteiros não negativos.
+
+| Propriedade                 | Descrição                                                      |
+| --------------------------- | -------------------------------------------------------------- |
+| totalPlanejadas             | Total de execuções esperadas no manifesto.                     |
+| totalAgendadas              | Execuções classificadas como SCHEDULED.                        |
+| totalPendentes              | Execuções classificadas como PENDING.                          |
+| totalPontuais               | Execuções classificadas como ON_TIME.                          |
+| totalAtrasadas              | Execuções classificadas como LATE.                             |
+| totalVencidas               | Execuções classificadas como OVERDUE.                          |
+| totalAntecipadas            | Execuções classificadas como BEFORE_SCHEDULE.                  |
+| totalTimestampsInvalidos    | Execuções classificadas como INVALID_TIMESTAMP.                |
+| totalDuplicadas             | Execuções classificadas como DUPLICATE_EVENT.                  |
+| totalComEvidenciaTerminal   | Execuções planejadas com evidência de evento terminal.         |
+| totalExecucoesProblematicas | Execuções planejadas com classificação problemática.           |
+| totalDiagnosticos           | Quantidade de ocorrências diagnósticas consolidadas.           |
+| totalRegistrosRecebidos     | Quantidade de registros recebidos pelo analisador operacional. |
+| totalRegistrosObservados    | Quantidade de registros considerados na análise.               |
+| totalRegistrosFuturos       | Quantidade de registros excluídos por referência temporal.     |
+| linhasIgnoradas             | Quantidade de linhas ignoradas pelo extrator JSONL.            |
+| linhasInvalidas             | Quantidade de linhas JSON inválidas detectadas pelo extrator.  |
+
+Os oito estados operacionais são mutuamente exclusivos
+para cada execução planejada.
+
+A soma dos contadores correspondentes aos oito estados
+deve ser igual ao totalPlanejadas.
+
+Os contadores agregados não representam novos estados
+operacionais.
+
+Uma execução pode contribuir simultaneamente para
+seu estado individual e para um contador agregado.
+
+### 23.9. Evidência terminal
+
+O contador `totalComEvidenciaTerminal` considera
+as seguintes classificações:
+
+- ON_TIME
+- LATE
+- BEFORE_SCHEDULE
+- INVALID_TIMESTAMP
+- DUPLICATE_EVENT
+
+A fórmula utilizada é:
+
+```javascript
+totalComEvidenciaTerminal =
+  totalPontuais +
+  totalAtrasadas +
+  totalAntecipadas +
+  totalTimestampsInvalidos +
+  totalDuplicadas;
+```
+
+A existência de evidência terminal não significa
+que o evento seja válido, pontual ou consistente.
+
+Eventos duplicados e eventos com timestamps inválidos
+também representam evidências de execução.
+
+Cada execução planejada contribui no máximo
+uma vez para esse contador.
+
+Execuções inesperadas, não previstas no manifesto,
+não aumentam esse indicador.
+
+As classificações SCHEDULED, PENDING e OVERDUE
+não são consideradas evidências terminais.
+
+O indicador não representa sucesso financeiro
+nem confirmação de reembolso.
+
+### 23.10. Execuções problemáticas
+
+O contador `totalExecucoesProblematicas` considera
+as seguintes classificações:
+
+- LATE
+- OVERDUE
+- BEFORE_SCHEDULE
+- INVALID_TIMESTAMP
+- DUPLICATE_EVENT
+
+A fórmula utilizada é:
+
+```javascript
+totalExecucoesProblematicas =
+  totalAtrasadas +
+  totalVencidas +
+  totalAntecipadas +
+  totalTimestampsInvalidos +
+  totalDuplicadas;
+```
+
+Cada execução planejada contribui no máximo
+uma vez para esse contador.
+
+Esse contador não representa a quantidade total
+de problemas detectados pelos analisadores.
+
+Uma execução classificada como ON_TIME pode
+apresentar problemas de integridade, como ausência
+do alerta operacional correspondente.
+
+Nesse cenário, a execução permanece pontual,
+mas a aprovação consolidada pode ser negativa.
+
+Portanto, totalExecucoesProblematicas igual a zero
+não garante a aprovação do relatório.
+
+### 23.11. Indicadores percentuais
+
+A propriedade `indicadores` disponibiliza quatro
+indicadores percentuais.
+
+| Indicador                  | Numerador                   | Denominador                    |
+| -------------------------- | --------------------------- | ------------------------------ |
+| taxaPontualidade           | totalPontuais               | totalPontuais + totalAtrasadas |
+| taxaEvidenciaTerminal      | totalComEvidenciaTerminal   | totalPlanejadas                |
+| taxaExecucoesProblematicas | totalExecucoesProblematicas | totalPlanejadas                |
+| taxaVencimento             | totalVencidas               | totalPlanejadas                |
+
+O cálculo percentual utiliza a expressão:
+
+```javascript
+percentual = (numerador / denominador) * 100;
+```
+
+O resultado é arredondado para até duas casas decimais.
+
+Os indicadores são representados por números JSON,
+sem o símbolo de porcentagem.
+
+Por exemplo, o valor 66.67 representa 66,67%.
+
+O resultado não é uma string formatada.
+
+Quando o denominador é igual a zero, o indicador
+retorna null.
+
+O valor null representa ausência de base de cálculo,
+e não um percentual igual a zero.
+
+#### Taxa de pontualidade
+
+Considera exclusivamente as execuções classificadas
+como ON_TIME ou LATE.
+
+Execuções futuras, pendentes, vencidas, antecipadas,
+duplicadas ou com timestamps inválidos não participam
+do denominador desse indicador.
+
+Uma taxa de pontualidade igual a 100 não garante
+que todas as execuções planejadas tenham ocorrido.
+
+#### Taxa de evidência terminal
+
+Representa a proporção das execuções planejadas
+que possuem evidência de evento terminal.
+
+Não representa a proporção de execuções
+financeiramente bem-sucedidas.
+
+#### Taxa de execuções problemáticas
+
+Representa a proporção das execuções planejadas
+com classificação operacional problemática.
+
+Não considera diretamente a quantidade
+de diagnósticos de integridade ou completude.
+
+#### Taxa de vencimento
+
+Representa a proporção das execuções planejadas
+classificadas como OVERDUE.
+
+Execuções classificadas como LATE não participam
+do numerador, pois possuem evidência terminal.
+
+### 23.12. Exemplo de indicadores consolidados
+
+Considere um manifesto com oito execuções planejadas,
+distribuídas igualmente entre os oito estados operacionais.
+
+| Estado            | Quantidade |
+| ----------------- | ---------: |
+| SCHEDULED         |          1 |
+| PENDING           |          1 |
+| ON_TIME           |          1 |
+| LATE              |          1 |
+| OVERDUE           |          1 |
+| BEFORE_SCHEDULE   |          1 |
+| INVALID_TIMESTAMP |          1 |
+| DUPLICATE_EVENT   |          1 |
+
+Nesse cenário:
+
+- totalPlanejadas: 8
+- totalComEvidenciaTerminal: 5
+- totalExecucoesProblematicas: 5
+- totalVencidas: 1
+
+Os indicadores consolidados são:
+
+```json
+{
+  "taxaPontualidade": 50,
+  "taxaEvidenciaTerminal": 62.5,
+  "taxaExecucoesProblematicas": 62.5,
+  "taxaVencimento": 12.5
+}
+```
+
+Os percentuais possuem denominadores distintos.
+
+Portanto, não devem ser somados para produzir
+um percentual operacional único.
+
+### 23.13. Indicadores sem base de cálculo
+
+Quando o manifesto não contém execuções planejadas,
+os quatro indicadores retornam null.
+
+Exemplo:
+
+```json
+{
+  "taxaPontualidade": null,
+  "taxaEvidenciaTerminal": null,
+  "taxaExecucoesProblematicas": null,
+  "taxaVencimento": null
+}
+```
+
+Quando existem execuções planejadas, mas nenhuma
+está classificada como ON_TIME ou LATE, somente
+a taxaPontualidade fica necessariamente sem base
+de cálculo.
+
+Os demais indicadores utilizam totalPlanejadas
+como denominador.
+
+Um manifesto composto exclusivamente por execuções
+futuras, sem registros observados, pode produzir:
+
+```json
+{
+  "taxaPontualidade": null,
+  "taxaEvidenciaTerminal": 0,
+  "taxaExecucoesProblematicas": 0,
+  "taxaVencimento": 0
+}
+```
+
+A distinção entre null e zero deve ser preservada
+por consumidores externos do relatório.
+
+### 23.14. Agrupamento dos diagnósticos
+
+A propriedade `diagnosticos` apresenta quatro campos.
+
+| Propriedade     | Descrição                                            |
+| --------------- | ---------------------------------------------------- |
+| total           | Quantidade de ocorrências diagnósticas consolidadas. |
+| porOrigem       | Quantidade de diagnósticos agrupados por origem.     |
+| porTipo         | Quantidade de diagnósticos agrupados por tipo.       |
+| linhasInvalidas | Quantidade de linhas JSON inválidas detectadas.      |
+
+O agrupamento utiliza os problemas existentes
+na análise operacional.
+
+Nenhuma nova regra de diagnóstico é introduzida
+pelo módulo de relatório.
+
+#### Agrupamento por origem
+
+As quatro origens reconhecidas são:
+
+- INTEGRITY
+- TEMPORAL
+- COMPLETENESS
+- OPERATIONAL
+
+Todas as origens são apresentadas no relatório,
+inclusive quando possuem quantidade igual a zero.
+
+Exemplo:
+
+```json
+{
+  "INTEGRITY": 2,
+  "TEMPORAL": 1,
+  "COMPLETENESS": 0,
+  "OPERATIONAL": 3
+}
+```
+
+O exemplo representa seis ocorrências diagnósticas.
+
+A análise de prazos permanece disponível no
+sub-relatório analise.operacional.prazos.
+
+Não existe uma origem diagnóstica independente
+denominada DEADLINE no contrato atual.
+
+#### Agrupamento por tipo
+
+Os diagnósticos também são agrupados pelo valor
+da propriedade tipo.
+
+Exemplo:
+
+```json
+{
+  "LATE": 1,
+  "MISSING_ALERT": 2,
+  "OVERDUE": 1
+}
+```
+
+Somente os tipos efetivamente encontrados
+são incluídos nesse agrupamento.
+
+Os tipos são ordenados lexicograficamente
+durante a construção do objeto.
+
+O agrupamento utiliza Map internamente,
+evitando colisões com propriedades herdadas
+de objetos JavaScript.
+
+### 23.15. Interpretação dos diagnósticos
+
+A propriedade diagnosticos.total deve corresponder
+ao contador resumo.totalDiagnosticos.
+
+A soma dos contadores porOrigem deve corresponder
+ao total de diagnósticos.
+
+A soma dos contadores porTipo também deve corresponder
+ao total de diagnósticos.
+
+Esses agrupamentos representam ocorrências,
+e não necessariamente falhas independentes.
+
+Uma mesma execução pode produzir vários diagnósticos.
+
+Uma mesma inconsistência também pode ser identificada
+por diferentes analisadores.
+
+Por exemplo, uma execução duplicada pode produzir
+diagnósticos de integridade e diagnósticos operacionais.
+
+Os diagnósticos individuais permanecem disponíveis em:
+
+`analise.operacional.problemas`
+
+As classificações individuais permanecem disponíveis em:
+
+`analise.operacional.resultados`
+
+O contador linhasInvalidas é apresentado separadamente.
+
+Ele não é automaticamente somado ao total
+de diagnósticos operacionais.
+
+A existência de linhas inválidas pode provocar
+a reprovação do relatório mesmo quando o total
+de diagnósticos operacionais é igual a zero.
+
+Os consumidores do relatório devem considerar
+a propriedade aprovado como resultado integrado
+da análise.
+
+Nenhum indicador percentual isolado substitui
+os critérios de aprovação operacional.
+
+### 23.16. Interface de linha de comando
+
+O relatório consolidado está disponível por meio
+da interface de análise de logs da reconciliação.
+
+Script responsável:
+
+`scripts/analyze-refund-logs.js`
+
+Comando disponibilizado no package.json:
+
+`analyze:refund-logs`
+
+A interface disponibiliza três modos de análise:
+
+- Análise de integridade.
+- Análise de integridade com manifesto.
+- Análise operacional consolidada.
+
+Os modos existentes permanecem disponíveis.
+
+A análise operacional consolidada precisa ser
+solicitada explicitamente por meio da opção
+`--operational`.
+
+A interface de análise não executa a reconciliação
+financeira e não realiza o agendamento de execuções.
+
+### 23.17. Análise de integridade
+
+A análise de integridade pode ser executada
+informando somente o caminho do arquivo JSONL.
+
+Exemplo:
+
+```bash
+npm run analyze:refund-logs -- logs.jsonl
+```
+
+Nesse modo, a interface utiliza a análise
+de integridade existente.
+
+Não é necessário informar um manifesto
+de execuções esperadas.
+
+Também não é necessário informar uma referência
+temporal.
+
+O identificador do relatório permanece:
+
+`REFUND_RECONCILIATION_LOG_ANALYSIS`
+
+A aprovação considera a integridade dos registros
+e a ausência de linhas JSON inválidas.
+
+### 23.18. Análise de integridade com manifesto
+
+A análise de integridade com manifesto utiliza
+dois argumentos posicionais.
+
+Exemplo:
+
+```bash
+npm run analyze:refund-logs -- logs.jsonl manifesto.json
+```
+
+O primeiro argumento representa o caminho
+do arquivo de logs.
+
+O segundo argumento representa o caminho
+do manifesto de execuções esperadas.
+
+Nesse modo, são consideradas as análises
+de integridade e completude.
+
+O identificador do relatório permanece:
+
+`REFUND_RECONCILIATION_LOG_ANALYSIS`
+
+A opção operacional não é ativada automaticamente
+pela presença de um manifesto.
+
+A análise operacional precisa ser solicitada
+explicitamente.
+
+### 23.19. Análise operacional consolidada
+
+A análise operacional consolidada exige:
+
+- Arquivo de logs JSONL.
+- Manifesto de execuções planejadas.
+- Opção --operational.
+- Opção --reference.
+- Referência temporal UTC válida.
+
+Exemplo:
+
+```bash
+npm run analyze:refund-logs -- logs.jsonl manifesto.json --operational --reference 2026-11-26T20:45:00.000Z
+```
+
+Nesse modo, a interface utiliza a função:
+
+`gerarRelatorioArquivoReconciliacao`
+
+O relatório retornado possui o identificador:
+
+`REFUND_RECONCILIATION_OPERATIONAL_REPORT`
+
+A versão inicial do contrato é representada
+pela propriedade schemaVersion com valor 1.
+
+O relatório contém os contadores consolidados,
+os indicadores percentuais, os agrupamentos
+diagnósticos e a análise operacional detalhada.
+
+A referência temporal informada é utilizada
+como base para a classificação das execuções.
+
+### 23.20. Argumentos da interface
+
+A interface reconhece os seguintes argumentos.
+
+| Argumento        | Tipo            | Responsabilidade                           |
+| ---------------- | --------------- | ------------------------------------------ |
+| caminho          | Posicional      | Caminho do arquivo de logs JSONL.          |
+| caminhoManifesto | Posicional      | Caminho do manifesto JSON.                 |
+| --operational    | Opção           | Ativa o relatório operacional consolidado. |
+| --reference      | Opção com valor | Define a referência temporal UTC.          |
+
+O caminho do arquivo de logs é obrigatório
+em todos os modos.
+
+O caminho do manifesto é obrigatório
+no modo operacional.
+
+A opção --reference é obrigatória
+no modo operacional.
+
+A referência temporal não pode ser utilizada
+isoladamente nos modos anteriores.
+
+As opções podem ser informadas antes ou depois
+dos argumentos posicionais.
+
+A ordem relativa dos argumentos posicionais
+deve ser preservada.
+
+Caminhos contendo espaços devem ser delimitados
+por aspas, conforme as regras do terminal utilizado.
+
+A opção --reference deve receber seu valor
+como um argumento separado.
+
+O formato --reference=valor não é reconhecido
+pela implementação atual.
+
+Caminhos iniciados diretamente por hífen
+são interpretados como opções.
+
+Quando necessário, deve ser utilizado um caminho
+relativo explícito ou um caminho absoluto.
+
+### 23.21. Validação dos argumentos
+
+A interpretação dos argumentos é realizada
+pela função:
+
+`interpretarArgumentosAnaliseLogs`
+
+A interface rejeita:
+
+- Ausência do caminho do arquivo de logs.
+- Caminhos vazios.
+- Argumentos inválidos.
+- Quantidade excessiva de argumentos posicionais.
+- Opções desconhecidas.
+- Repetição da opção --operational.
+- Repetição da opção --reference.
+- Ausência do valor de --reference.
+- Referência temporal inválida.
+- Modo operacional sem manifesto.
+- Modo operacional sem referência temporal.
+- Referência temporal sem modo operacional.
+
+A validação dos argumentos ocorre antes
+da leitura dos arquivos.
+
+A referência temporal deve utilizar o formato:
+
+`YYYY-MM-DDTHH:mm:ss.sssZ`
+
+Exemplo válido:
+
+`2026-11-26T20:45:00.000Z`
+
+Não são aceitos formatos com deslocamento
+de fuso horário, ausência de milissegundos
+ou datas inexistentes no calendário.
+
+A referência explícita evita que o resultado
+operacional dependa implicitamente do horário
+de execução do comando.
+
+### 23.22. Códigos de saída
+
+A interface utiliza três códigos de saída.
+
+| Código | Significado                                               |
+| -----: | --------------------------------------------------------- |
+|      0 | Análise concluída com aprovação.                          |
+|      1 | Análise concluída sem aprovação.                          |
+|      2 | Falha de argumentos, leitura, validação ou processamento. |
+
+O código 0 representa aprovação analítica.
+
+Não representa confirmação de sucesso financeiro.
+
+O código 1 indica que a análise foi executada,
+mas foram identificadas condições incompatíveis
+com os critérios de aprovação.
+
+O código 2 indica que não foi possível concluir
+normalmente o processamento solicitado.
+
+Exemplos de condições associadas ao código 2:
+
+- Argumentos obrigatórios ausentes.
+- Referência temporal inválida.
+- Arquivo de logs inexistente.
+- Arquivo de manifesto inexistente.
+- Manifesto com JSON inválido.
+- Manifesto incompatível com o contrato.
+- Falha durante a geração do relatório.
+
+A existência de linhas JSON inválidas no arquivo
+de logs é tratada como resultado da análise.
+
+Quando o processamento é concluído normalmente,
+essas linhas provocam reprovação com código 1,
+e não uma falha de processamento com código 2.
+
+### 23.23. Saída JSON e integração automatizada
+
+Os relatórios são disponibilizados em formato JSON
+na saída padrão do processo.
+
+A serialização utiliza indentação de dois espaços.
+
+Mensagens de erro de processamento são direcionadas
+à saída de erros do processo.
+
+Para obter diretamente a saída JSON, sem o cabeçalho
+normal de execução do npm, pode ser utilizado
+o script Node.js.
+
+Exemplo:
+
+```bash
+node scripts/analyze-refund-logs.js logs.jsonl manifesto.json --operational --reference 2026-11-26T20:45:00.000Z
+```
+
+Também é possível utilizar o modo silencioso do npm.
+
+Exemplo:
+
+```bash
+npm run --silent analyze:refund-logs -- logs.jsonl manifesto.json --operational --reference 2026-11-26T20:45:00.000Z
+```
+
+O relatório operacional é serializado diretamente,
+sem adicionar um timestamp variável de geração.
+
+Os modos anteriores preservam o identificador
+e o timestamp de geração existentes.
+
+A saída JSON permite futuras integrações com:
+
+- Ferramentas de monitoramento.
+- Painéis administrativos.
+- Processadores de relatórios.
+- Sistemas de auditoria operacional.
+- Rotinas automatizadas de análise.
+
+Essas integrações não são implementadas
+automaticamente pela geração do relatório.
+
+### 23.24. Exemplo operacional com execuções futuras
+
+Considere o manifesto de referência disponível em:
+
+`tests/fixtures/refund-reconciliation.scheduled-executions.json`
+
+O manifesto contém quatro execuções planejadas.
+
+| Execução | Agendamento UTC  | Prazo UTC        |
+| -------: | ---------------- | ---------------- |
+|        1 | 2026-11-26 18:00 | 2026-11-26 18:30 |
+|        2 | 2026-11-26 19:00 | 2026-11-26 19:30 |
+|        3 | 2026-11-26 20:00 | 2026-11-26 20:30 |
+|        4 | 2026-11-26 21:00 | 2026-11-26 21:30 |
+
+Considere um arquivo JSONL vazio e a referência:
+
+`2026-11-26T17:00:00.000Z`
+
+Exemplo de execução:
+
+```bash
+node scripts/analyze-refund-logs.js logs-vazios.jsonl tests/fixtures/refund-reconciliation.scheduled-executions.json --operational --reference 2026-11-26T17:00:00.000Z
+```
+
+Todas as quatro execuções são futuras.
+
+Resultados esperados:
+
+| Indicador                   | Valor |
+| --------------------------- | ----: |
+| totalPlanejadas             |     4 |
+| totalAgendadas              |     4 |
+| totalPendentes              |     0 |
+| totalVencidas               |     0 |
+| totalComEvidenciaTerminal   |     0 |
+| totalExecucoesProblematicas |     0 |
+| totalDiagnosticos           |     0 |
+
+Os indicadores percentuais são:
+
+```json
+{
+  "taxaPontualidade": null,
+  "taxaEvidenciaTerminal": 0,
+  "taxaExecucoesProblematicas": 0,
+  "taxaVencimento": 0
+}
+```
+
+O resultado integrado de aprovação é true.
+
+O código de saída esperado é 0.
+
+A ausência de registros terminais não representa
+uma falha operacional nesse cenário.
+
+As execuções ainda não atingiram seus respectivos
+horários de agendamento.
+
+### 23.25. Exemplo operacional com execuções vencidas
+
+Considere o mesmo manifesto de referência
+e o mesmo arquivo JSONL vazio.
+
+Altere somente a referência temporal para:
+
+`2026-11-26T20:45:00.000Z`
+
+Exemplo de execução:
+
+```bash
+node scripts/analyze-refund-logs.js logs-vazios.jsonl tests/fixtures/refund-reconciliation.scheduled-executions.json --operational --reference 2026-11-26T20:45:00.000Z
+```
+
+As três primeiras execuções ultrapassaram
+seus respectivos prazos.
+
+A quarta execução permanece futura.
+
+Resultados esperados:
+
+| Indicador                   | Valor |
+| --------------------------- | ----: |
+| totalPlanejadas             |     4 |
+| totalAgendadas              |     1 |
+| totalPendentes              |     0 |
+| totalVencidas               |     3 |
+| totalComEvidenciaTerminal   |     0 |
+| totalExecucoesProblematicas |     3 |
+| totalDiagnosticos           |     6 |
+
+Os indicadores percentuais são:
+
+```json
+{
+  "taxaPontualidade": null,
+  "taxaEvidenciaTerminal": 0,
+  "taxaExecucoesProblematicas": 75,
+  "taxaVencimento": 75
+}
+```
+
+O agrupamento consolidado de diagnósticos é:
+
+```json
+{
+  "total": 6,
+  "porOrigem": {
+    "INTEGRITY": 0,
+    "TEMPORAL": 0,
+    "COMPLETENESS": 3,
+    "OPERATIONAL": 3
+  },
+  "porTipo": {
+    "MISSING_EXECUTION": 3,
+    "OVERDUE": 3
+  },
+  "linhasInvalidas": 0
+}
+```
+
+O resultado integrado de aprovação é false.
+
+O código de saída esperado é 1.
+
+As três execuções vencidas produzem seis ocorrências
+diagnósticas, pois cada ausência é identificada
+pela análise de completude e pela análise operacional.
+
+Os exemplos desta seção apresentam recortes
+dos resultados esperados.
+
+Eles não representam a estrutura JSON completa
+do relatório operacional.
+
+### 23.26. Utilização programática
+
+O relatório também pode ser utilizado diretamente
+por outros módulos JavaScript.
+
+Exemplo de consolidação a partir de conteúdo JSONL,
+considerando um módulo localizado na raiz do projeto:
+
+```javascript
+import { gerarRelatorioLogsReconciliacao } from "./src/modules/monitoring/refund-reconciliation.report.js";
+
+const manifesto = {
+  schemaVersion: 1,
+  expectedExecutions: [],
+};
+
+const relatorio = gerarRelatorioLogsReconciliacao("", manifesto, {
+  referencia: "2026-11-26T20:45:00.000Z",
+});
+
+console.log(JSON.stringify(relatorio, null, 2));
+```
+
+Nesse exemplo, o manifesto não contém
+execuções planejadas.
+
+Os quatro indicadores percentuais retornam null.
+
+A aprovação é positiva na ausência de outras
+inconsistências.
+
+A função não realiza leitura de arquivos físicos.
+
+Para analisar diretamente um arquivo JSONL,
+pode ser utilizada a função assíncrona:
+
+```javascript
+import { readFile } from "node:fs/promises";
+
+import { gerarRelatorioArquivoReconciliacao } from "./src/modules/monitoring/refund-reconciliation.report.js";
+
+const manifesto = JSON.parse(
+  await readFile(
+    "./tests/fixtures/refund-reconciliation.scheduled-executions.json",
+    "utf8",
+  ),
+);
+
+const relatorio = await gerarRelatorioArquivoReconciliacao(
+  "./logs-vazios.jsonl",
+  manifesto,
+  {
+    referencia: "2026-11-26T20:45:00.000Z",
+  },
+);
+
+console.log(JSON.stringify(relatorio, null, 2));
+```
+
+O arquivo de logs informado deve existir.
+
+A função retorna uma Promise contendo
+o relatório consolidado.
+
+Erros de leitura e validação devem ser tratados
+pelo módulo consumidor.
+
+### 23.27. Compatibilidade da interface
+
+Os dois modos anteriores permanecem disponíveis
+sem necessidade de utilizar as novas opções.
+
+A presença de um manifesto não ativa
+automaticamente o modo operacional.
+
+A análise operacional possui identificação
+e contrato próprios.
+
+Consumidores existentes devem continuar utilizando
+o modo de análise correspondente ao contrato
+que já conhecem.
+
+A interpretação dos argumentos tornou-se
+mais restritiva nesta etapa.
+
+Argumentos posicionais excedentes e opções
+desconhecidas são rejeitados explicitamente.
+
+Essa validação evita que parâmetros incorretos
+sejam ignorados silenciosamente.
+
+A interface de análise permanece independente
+do comando de execução financeira da reconciliação.
+
+A geração do relatório não exige habilitar
+ENABLE_REFUND_RECONCILIATION.
+
+### 23.28. Determinismo do relatório
+
+A geração do relatório operacional utiliza
+a referência temporal informada pelo consumidor.
+
+Para o mesmo conteúdo JSONL, o mesmo manifesto,
+a mesma referência temporal e a mesma versão
+da implementação, os resultados são reproduzíveis.
+
+O relatório consolidado não adiciona timestamps
+variáveis de geração.
+
+Os indicadores percentuais são calculados
+a partir dos contadores da análise recebida.
+
+Os agrupamentos diagnósticos são construídos
+a partir dos problemas identificados.
+
+A geração do relatório não utiliza identificadores
+aleatórios nem consultas a serviços externos.
+
+A reprodução dos resultados depende da preservação
+dos dados utilizados na análise.
+
+Alterações no conteúdo dos logs, no manifesto
+ou na referência temporal podem produzir
+resultados diferentes.
+
+Os modos anteriores da interface de análise
+preservam seus respectivos timestamps de geração.
+
+A garantia de determinismo descrita nesta seção
+refere-se ao relatório operacional consolidado.
+
+### 23.29. Imutabilidade da análise original
+
+O módulo de relatório não modifica diretamente
+o resultado da análise operacional recebida.
+
+A propriedade analise é construída utilizando
+uma cópia independente da estrutura original.
+
+A implementação utiliza o mecanismo nativo
+structuredClone do JavaScript.
+
+Essa estratégia evita o compartilhamento
+das referências internas entre a análise original
+e a análise preservada no relatório.
+
+Alterações posteriores realizadas na análise
+original não devem modificar a cópia consolidada.
+
+Da mesma forma, alterações realizadas na cópia
+consolidada não devem modificar a análise original.
+
+O relatório retornado não é congelado.
+
+O consumidor continua responsável por preservar
+a integridade das informações após a geração.
+
+A estrutura recebida deve ser compatível
+com o mecanismo structuredClone.
+
+Valores adicionais incompatíveis com esse mecanismo
+podem provocar falhas durante a consolidação.
+
+### 23.30. Preservação das informações operacionais
+
+A consolidação não substitui os resultados
+detalhados dos analisadores existentes.
+
+Os seguintes sub-relatórios permanecem disponíveis:
+
+- analise.operacional.integridade
+- analise.operacional.completude
+- analise.operacional.temporal
+- analise.operacional.prazos
+
+Também são preservados:
+
+- Indicadores operacionais originais.
+- Referência temporal utilizada.
+- Quantidade de registros recebidos.
+- Quantidade de registros observados.
+- Quantidade de registros futuros.
+- Classificações individuais.
+- Diagnósticos individuais.
+- Detalhes associados aos diagnósticos.
+- Resultado integrado de aprovação.
+- Contadores de extração JSONL.
+
+A consolidação facilita a interpretação
+dos resultados sem descartar os detalhes
+necessários para investigações posteriores.
+
+O relatório não modifica as classificações
+produzidas pelos analisadores existentes.
+
+A propriedade aprovado representa o resultado
+integrado da análise operacional de logs.
+
+### 23.31. Segurança e isolamento financeiro
+
+A geração do relatório operacional é uma
+funcionalidade exclusivamente analítica.
+
+O módulo de relatório não realiza:
+
+- Consultas ao Mercado Pago.
+- Criação de pagamentos.
+- Cancelamento de pagamentos.
+- Solicitação de reembolsos.
+- Alterações de estados financeiros.
+- Consultas ao banco de dados.
+- Alterações no banco de dados.
+- Aquisição de bloqueios de reconciliação.
+- Execução financeira da reconciliação.
+- Agendamento automático de execuções.
+- Envio automático de notificações.
+
+A interface de análise utiliza arquivos de logs
+e manifestos como fontes de informação.
+
+Os arquivos utilizados como entrada não são
+modificados pelo analisador.
+
+O relatório é disponibilizado ao consumidor
+ou à saída padrão da interface de linha de comando.
+
+A funcionalidade não exige autorização
+para execução financeira.
+
+Durante testes e análises operacionais,
+a configuração deve permanecer:
+
+```env
+ENABLE_REFUND_RECONCILIATION=false
+```
+
+O comando de análise de logs não deve ser
+confundido com o comando de execução financeira.
+
+A validação do relatório não exige executar
+o comando reconcile:refunds.
+
+### 23.32. Limitações da implementação
+
+O relatório consolidado depende da qualidade
+e da disponibilidade dos dados recebidos.
+
+As principais limitações são:
+
+- Não verifica a autenticidade criptográfica dos logs.
+- Não comprova a origem independente do manifesto.
+- Não verifica diretamente os estados financeiros.
+- Não consulta fontes externas para confirmar eventos.
+- Não recupera automaticamente registros ausentes.
+- Não corrige registros inconsistentes.
+- Não corrige timestamps inválidos.
+- Não elimina automaticamente registros duplicados.
+- Não executa novas tentativas de reconciliação.
+- Não realiza persistência automática dos relatórios.
+- Não disponibiliza um endpoint HTTP próprio.
+- Não implementa um painel administrativo.
+- Não implementa um serviço de monitoramento contínuo.
+- Não implementa um agendador de execuções.
+- Não implementa notificações externas.
+
+A validação estrutural do relatório não substitui
+a validação de domínio realizada pelos analisadores.
+
+Os resultados são limitados às informações
+disponibilizadas no manifesto e nos registros.
+
+Uma análise retrospectiva utiliza os timestamps
+presentes nos registros para determinar quais
+informações pertencem à referência considerada.
+
+A implementação não possui um mecanismo independente
+de comprovação do momento real de ingestão dos logs.
+
+Registros com timestamps inválidos não podem ser
+posicionados temporalmente com segurança.
+
+Esses registros permanecem sujeitos às regras
+de diagnóstico dos analisadores existentes.
+
+A leitura de arquivos físicos utiliza o conteúdo
+integral do arquivo em memória.
+
+A implementação atual não realiza processamento
+incremental de arquivos JSONL por streaming.
+
+A capacidade de processamento depende dos recursos
+disponíveis no ambiente de execução.
+
+### 23.33. Limitações dos indicadores e da aprovação
+
+Os indicadores percentuais representam
+características operacionais das execuções
+planejadas no manifesto.
+
+Eles não representam indicadores financeiros.
+
+A taxa de evidência terminal não comprova
+que os reembolsos foram concluídos com sucesso.
+
+A taxa de pontualidade considera somente
+as execuções classificadas como ON_TIME ou LATE.
+
+As taxas de evidência terminal, execuções
+problemáticas e vencimento utilizam todas
+as execuções planejadas como denominador.
+
+Execuções futuras também participam
+desse denominador.
+
+O total de execuções problemáticas não representa
+a quantidade total de inconsistências detectadas.
+
+Problemas de integridade e completude podem existir
+sem alterar a classificação temporal individual
+de uma execução.
+
+A quantidade de diagnósticos representa ocorrências,
+e não necessariamente falhas independentes.
+
+O relatório pode ser aprovado quando existem
+somente execuções futuras ou pendentes,
+desde que não existam outras inconsistências.
+
+Um manifesto vazio também pode produzir
+um relatório aprovado.
+
+Um evento terminal de falha financeira pode
+ser estruturalmente consistente e pontual.
+
+Portanto, a aprovação operacional não garante
+a conclusão financeira bem-sucedida da execução.
+
+Os consumidores devem interpretar os indicadores
+em conjunto com os diagnósticos e os detalhes
+da análise operacional.
+
+### 23.34. Responsabilidades dos consumidores
+
+Os consumidores do relatório devem:
+
+- Validar a versão do contrato recebido.
+- Identificar o tipo de relatório pela propriedade event.
+- Preservar a referência temporal da análise.
+- Diferenciar valores null de valores iguais a zero.
+- Interpretar corretamente os códigos de saída.
+- Considerar o resultado integrado de aprovação.
+- Consultar os diagnósticos quando necessário.
+- Preservar os detalhes relevantes para auditoria.
+- Proteger os arquivos de logs utilizados.
+- Proteger os manifestos de execuções planejadas.
+- Controlar o acesso aos relatórios produzidos.
+
+O relatório não implementa mecanismos próprios
+de autenticação ou autorização de consumidores.
+
+Esses mecanismos devem ser considerados
+em futuras integrações com aplicações externas.
+
+A geração do relatório não realiza automaticamente
+anonimização ou remoção de informações sensíveis
+presentes na análise original.
+
+A disponibilização externa dos relatórios
+deve considerar os requisitos de segurança
+e proteção das informações operacionais.
+
+### 23.35. Testes automatizados
+
+A funcionalidade possui testes automatizados
+unitários e de integração.
+
+Os arquivos diretamente relacionados
+ao relatório consolidado são:
+
+- tests/refund-reconciliation.report.test.js
+- tests/analyze-refund-logs.script.test.js
+- tests/analyze-refund-logs.integration.test.js
+
+Os testes do módulo de relatório verificam:
+
+- Disponibilidade das funções públicas.
+- Estrutura do contrato consolidado.
+- Versionamento do relatório.
+- Identificação do relatório.
+- Preservação da aprovação integrada.
+- Consolidação dos oito estados operacionais.
+- Cálculo dos contadores agregados.
+- Cálculo dos indicadores percentuais.
+- Arredondamento dos percentuais.
+- Tratamento de denominadores iguais a zero.
+- Agrupamento dos diagnósticos.
+- Validação estrutural.
+- Consistência entre contadores e resultados.
+- Rejeição de estruturas incompatíveis.
+- Imutabilidade da análise original.
+- Independência das referências internas.
+- Determinismo dos resultados.
+- Integração com conteúdo JSONL.
+- Integração com arquivos físicos.
+
+Os testes unitários da interface verificam:
+
+- Preservação dos modos anteriores.
+- Interpretação dos argumentos posicionais.
+- Interpretação das opções operacionais.
+- Validação da referência temporal.
+- Rejeição de opções desconhecidas.
+- Rejeição de opções duplicadas.
+- Rejeição de argumentos excedentes.
+- Seleção do modo de análise.
+- Encaminhamento dos parâmetros.
+- Serialização dos resultados.
+- Tratamento de erros.
+- Códigos de saída.
+
+Os testes de integração executam a interface
+por meio de processos Node.js independentes.
+
+Esses testes verificam o comportamento
+do ponto de entrada real da interface.
+
+São considerados cenários de aprovação,
+reprovação, erros de processamento,
+compatibilidade, determinismo e preservação
+dos arquivos utilizados.
+
+### 23.36. Cobertura adicionada
+
+A implementação acrescentou testes permanentes
+ao módulo de relatório e à interface de análise.
+
+| Grupo                       | Testes anteriores | Novos testes | Total |
+| --------------------------- | ----------------: | -----------: | ----: |
+| Relatório consolidado       |                 0 |          116 |   116 |
+| Testes unitários da CLI     |                11 |           81 |    92 |
+| Testes de integração da CLI |                 0 |           30 |    30 |
+| Total                       |                11 |          227 |   238 |
+
+Os três arquivos diretamente relacionados
+à funcionalidade totalizam 238 testes.
+
+Foram adicionados 227 testes permanentes
+em relação à etapa anterior.
+
+Os testes exploratórios utilizados durante
+o desenvolvimento não são contabilizados
+como testes permanentes adicionais.
+
+A cobertura automatizada verifica os contratos
+e cenários implementados nesta etapa.
+
+A quantidade de testes não representa
+uma garantia de cobertura exaustiva de todos
+os comportamentos possíveis.
+
+### 23.37. Execução dos testes
+
+Os testes específicos do relatório consolidado
+podem ser executados com:
+
+```bash
+npx vitest run tests/refund-reconciliation.report.test.js --reporter=verbose
+```
+
+Os testes unitários da interface podem ser
+executados com:
+
+```bash
+npx vitest run tests/analyze-refund-logs.script.test.js --reporter=verbose
+```
+
+Os testes de integração da interface podem
+ser executados com:
+
+```bash
+npx vitest run tests/analyze-refund-logs.integration.test.js --reporter=verbose
+```
+
+A execução conjunta dos três arquivos
+pode ser realizada com:
+
+```bash
+npx vitest run tests/refund-reconciliation.report.test.js tests/analyze-refund-logs.script.test.js tests/analyze-refund-logs.integration.test.js --reporter=dot
+```
+
+A regressão geral do projeto pode ser executada
+com:
+
+```bash
+npm test -- --reporter=dot
+```
+
+Os testes utilizam registros simulados,
+manifestos controlados e arquivos temporários.
+
+Os testes de integração da interface utilizam
+processos Node.js independentes com a autorização
+de reconciliação financeira desativada.
+
+Os arquivos temporários utilizados pelos testes
+são removidos pelos mecanismos de limpeza
+implementados nas respectivas suítes.
+
+Não é necessário executar reconciliações reais
+para validar o relatório operacional.
+
+### 23.38. Resultados da regressão consolidada
+
+A implementação do relatório consolidado
+foi submetida à validação de sintaxe,
+aos testes específicos da funcionalidade
+e à regressão geral do backend.
+
+#### Validação de sintaxe
+
+Foram validados os cinco arquivos JavaScript
+diretamente envolvidos na implementação:
+
+- src/modules/monitoring/refund-reconciliation.report.js
+- scripts/analyze-refund-logs.js
+- tests/refund-reconciliation.report.test.js
+- tests/analyze-refund-logs.script.test.js
+- tests/analyze-refund-logs.integration.test.js
+
+Todos os arquivos foram aprovados
+na validação de sintaxe do Node.js.
+
+#### Resultados dos testes específicos
+
+| Grupo                       | Testes executados | Testes aprovados |
+| --------------------------- | ----------------: | ---------------: |
+| Relatório consolidado       |               116 |              116 |
+| Testes unitários da CLI     |                92 |               92 |
+| Testes de integração da CLI |                30 |               30 |
+| Total                       |               238 |              238 |
+
+Os três arquivos específicos foram aprovados.
+
+A execução retornou código de saída 0.
+
+#### Resultados da regressão geral
+
+A regressão geral foi executada utilizando
+o reporter JSON do Vitest.
+
+Essa estratégia permitiu confirmar os contadores
+diretamente a partir do resultado estruturado
+da execução dos testes.
+
+| Indicador                           | Resultado |
+| ----------------------------------- | --------: |
+| Total de testes executados          |      1124 |
+| Total de testes aprovados           |      1124 |
+| Total de testes reprovados          |         0 |
+| Total de testes pendentes           |         0 |
+| Total de testes TODO                |         0 |
+| Arquivos de testes executados       |        43 |
+| Arquivos de testes aprovados        |        43 |
+| Suítes contabilizadas pelo reporter |       172 |
+| Percentual de aprovação             |      100% |
+| Código de saída                     |         0 |
+
+A propriedade success do relatório JSON
+apresentou valor true.
+
+#### Evolução da cobertura automatizada
+
+A etapa anterior possuía 897 testes permanentes
+distribuídos em 41 arquivos de testes.
+
+Após a implementação do relatório consolidado,
+o projeto passou a possuir 1124 testes permanentes
+distribuídos em 43 arquivos de testes.
+
+| Indicador          | Etapa anterior | Etapa atual | Evolução |
+| ------------------ | -------------: | ----------: | -------: |
+| Testes permanentes |            897 |        1124 |      227 |
+| Arquivos de testes |             41 |          43 |        2 |
+
+O crescimento quantitativo dos testes permanentes
+foi de aproximadamente 25,31%.
+
+A quantidade de testes não representa
+uma medição percentual de cobertura de código.
+
+#### Preservação do ambiente operacional
+
+Durante a validação da funcionalidade,
+a autorização de reconciliação financeira
+permaneceu desativada.
+
+A regressão não exigiu a execução financeira
+real da reconciliação.
+
+O relatório temporário de resultados do Vitest
+foi gerado fora do repositório.
+
+Após a confirmação dos resultados,
+o arquivo temporário foi removido.
+
+A implementação não introduziu novas dependências,
+migrações de banco de dados ou alterações
+no contrato de execução financeira.
+
+A regressão consolidada foi aprovada,
+sem falhas nos testes automatizados executados.
