@@ -1,25 +1,20 @@
-
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { resolve } from "node:path";
+import { resolve, extname } from "node:path";
 
 import {
   analisarArquivoLogsReconciliacao,
   analisarLogsComManifestoReconciliacao,
 } from "../src/modules/monitoring/refund-reconciliation.logs.js";
 
-import {
-  gerarRelatorioArquivoReconciliacao,
-} from "../src/modules/monitoring/refund-reconciliation.report.js";
+import { gerarRelatorioArquivoReconciliacao } from "../src/modules/monitoring/refund-reconciliation.report.js";
 
-const ISO_UTC =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+import { exportarRelatorioOperacionalReconciliacao } from "../src/modules/monitoring/refund-reconciliation.export.js";
+
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function textoValido(valor) {
-  return (
-    typeof valor === "string" &&
-    valor.trim().length > 0
-  );
+  return typeof valor === "string" && valor.trim().length > 0;
 }
 
 function referenciaValida(valor) {
@@ -33,29 +28,26 @@ function referenciaValida(valor) {
 
   const data = new Date(valor);
 
+  return Number.isFinite(data.getTime()) && data.toISOString() === valor;
+}
+
+function caminhoExportacaoValido(caminho) {
   return (
-    Number.isFinite(data.getTime()) &&
-    data.toISOString() === valor
+    textoValido(caminho) &&
+    !caminho.includes("\0") &&
+    extname(caminho).toLowerCase() === ".json"
   );
 }
 
-async function analisarArquivoComManifesto(
-  caminho,
-  caminhoManifesto,
-) {
-  const [conteudo, textoManifesto] =
-    await Promise.all([
-      readFile(caminho, "utf8"),
-      readFile(caminhoManifesto, "utf8"),
-    ]);
+async function analisarArquivoComManifesto(caminho, caminhoManifesto) {
+  const [conteudo, textoManifesto] = await Promise.all([
+    readFile(caminho, "utf8"),
+    readFile(caminhoManifesto, "utf8"),
+  ]);
 
-  const manifesto =
-    JSON.parse(textoManifesto);
+  const manifesto = JSON.parse(textoManifesto);
 
-  return analisarLogsComManifestoReconciliacao(
-    conteudo,
-    manifesto,
-  );
+  return analisarLogsComManifestoReconciliacao(conteudo, manifesto);
 }
 
 async function analisarArquivoOperacional(
@@ -63,20 +55,11 @@ async function analisarArquivoOperacional(
   caminhoManifesto,
   { referencia } = {},
 ) {
-  const textoManifesto =
-    await readFile(
-      caminhoManifesto,
-      "utf8",
-    );
+  const textoManifesto = await readFile(caminhoManifesto, "utf8");
 
-  const manifesto =
-    JSON.parse(textoManifesto);
+  const manifesto = JSON.parse(textoManifesto);
 
-  return gerarRelatorioArquivoReconciliacao(
-    caminho,
-    manifesto,
-    { referencia },
-  );
+  return gerarRelatorioArquivoReconciliacao(caminho, manifesto, { referencia });
 }
 
 function validarArgumentosAnalise({
@@ -84,54 +67,48 @@ function validarArgumentosAnalise({
   caminhoManifesto,
   operacional = false,
   referencia,
+  caminhoSaida,
 }) {
   if (!textoValido(caminho)) {
-    throw new TypeError(
-      "Informe o caminho do arquivo de logs JSONL.",
-    );
+    throw new TypeError("Informe o caminho do arquivo de logs JSONL.");
   }
 
-  if (
-    caminhoManifesto !== undefined &&
-    !textoValido(caminhoManifesto)
-  ) {
-    throw new TypeError(
-      "Informe um caminho válido para o manifesto.",
-    );
+  if (caminhoManifesto !== undefined && !textoValido(caminhoManifesto)) {
+    throw new TypeError("Informe um caminho válido para o manifesto.");
   }
 
   if (typeof operacional !== "boolean") {
-    throw new TypeError(
-      "O modo operacional deve ser booleano.",
-    );
+    throw new TypeError("O modo operacional deve ser booleano.");
   }
 
   if (operacional) {
     if (!textoValido(caminhoManifesto)) {
-      throw new TypeError(
-        "O modo operacional exige um manifesto.",
-      );
+      throw new TypeError("O modo operacional exige um manifesto.");
     }
 
     if (!referenciaValida(referencia)) {
-      throw new TypeError(
-        "Informe um timestamp UTC de referência válido.",
-      );
+      throw new TypeError("Informe um timestamp UTC de referência válido.");
     }
   } else if (referencia !== undefined) {
-    throw new TypeError(
-      "A referência exige o modo operacional.",
-    );
+    throw new TypeError("A referência exige o modo operacional.");
+  }
+
+  if (caminhoSaida !== undefined) {
+    if (!operacional) {
+      throw new TypeError("A exportação exige o modo operacional.");
+    }
+
+    if (!caminhoExportacaoValido(caminhoSaida)) {
+      throw new TypeError(
+        "Informe um caminho válido de exportação com extensão .json.",
+      );
+    }
   }
 }
 
-export function interpretarArgumentosAnaliseLogs(
-  argumentos,
-) {
+export function interpretarArgumentosAnaliseLogs(argumentos) {
   if (!Array.isArray(argumentos)) {
-    throw new TypeError(
-      "Os argumentos devem ser fornecidos em um array.",
-    );
+    throw new TypeError("Os argumentos devem ser fornecidos em um array.");
   }
 
   const posicionais = [];
@@ -142,17 +119,15 @@ export function interpretarArgumentosAnaliseLogs(
 
   let referenciaInformada = false;
 
-  for (
-    let indice = 0;
-    indice < argumentos.length;
-    indice++
-  ) {
+  let caminhoSaida;
+
+  let saidaInformada = false;
+
+  for (let indice = 0; indice < argumentos.length; indice++) {
     const argumento = argumentos[indice];
 
     if (!textoValido(argumento)) {
-      throw new TypeError(
-        "Foi encontrado um argumento inválido.",
-      );
+      throw new TypeError("Foi encontrado um argumento inválido.");
     }
 
     if (argumento === "--operational") {
@@ -178,13 +153,8 @@ export function interpretarArgumentosAnaliseLogs(
 
       const valor = argumentos[indice + 1];
 
-      if (
-        !textoValido(valor) ||
-        valor.startsWith("-")
-      ) {
-        throw new TypeError(
-          "Informe um valor para --reference.",
-        );
+      if (!textoValido(valor) || valor.startsWith("-")) {
+        throw new TypeError("Informe um valor para --reference.");
       }
 
       referencia = valor;
@@ -194,25 +164,38 @@ export function interpretarArgumentosAnaliseLogs(
       continue;
     }
 
+    if (argumento === "--output") {
+      if (saidaInformada) {
+        throw new TypeError("A opção --output foi informada mais de uma vez.");
+      }
+
+      saidaInformada = true;
+
+      const valor = argumentos[indice + 1];
+
+      if (!textoValido(valor) || valor.startsWith("-")) {
+        throw new TypeError("Informe um valor para --output.");
+      }
+
+      caminhoSaida = valor;
+
+      indice++;
+
+      continue;
+    }
+
     if (argumento.startsWith("-")) {
-      throw new TypeError(
-        `Opção desconhecida: ${argumento}.`,
-      );
+      throw new TypeError(`Opção desconhecida: ${argumento}.`);
     }
 
     posicionais.push(argumento);
 
     if (posicionais.length > 2) {
-      throw new TypeError(
-        "Quantidade excessiva de argumentos posicionais.",
-      );
+      throw new TypeError("Quantidade excessiva de argumentos posicionais.");
     }
   }
 
-  const [
-    caminho,
-    caminhoManifesto,
-  ] = posicionais;
+  const [caminho, caminhoManifesto] = posicionais;
 
   const resultado = {
     caminho,
@@ -220,6 +203,10 @@ export function interpretarArgumentosAnaliseLogs(
     operacional,
     referencia,
   };
+
+  if (saidaInformada) {
+    resultado.caminhoSaida = caminhoSaida;
+  }
 
   validarArgumentosAnalise(resultado);
 
@@ -231,15 +218,15 @@ export async function executarAnaliseLogs({
   caminhoManifesto,
   operacional = false,
   referencia,
+  caminhoSaida,
 
-  analisar =
-    analisarArquivoLogsReconciliacao,
+  analisar = analisarArquivoLogsReconciliacao,
 
-  analisarComManifesto =
-    analisarArquivoComManifesto,
+  analisarComManifesto = analisarArquivoComManifesto,
 
-  analisarOperacional =
-    analisarArquivoOperacional,
+  analisarOperacional = analisarArquivoOperacional,
+
+  exportar = exportarRelatorioOperacionalReconciliacao,
 
   registrarInfo = console.log,
 
@@ -251,6 +238,7 @@ export async function executarAnaliseLogs({
       caminhoManifesto,
       operacional,
       referencia,
+      caminhoSaida,
     });
   } catch (erro) {
     registrarErro(erro.message);
@@ -260,20 +248,23 @@ export async function executarAnaliseLogs({
 
   try {
     if (operacional) {
-      const relatorio =
-        await analisarOperacional(
-          caminho,
-          caminhoManifesto,
-          { referencia },
-        );
+      const relatorio = await analisarOperacional(caminho, caminhoManifesto, {
+        referencia,
+      });
 
-      registrarInfo(
-        JSON.stringify(
-          relatorio,
-          null,
-          2,
-        ),
-      );
+      const conteudo = JSON.stringify(relatorio, null, 2);
+
+      if (caminhoSaida !== undefined) {
+        try {
+          await exportar(relatorio, caminhoSaida);
+        } catch (erro) {
+          registrarErro(`Falha ao exportar relatório: ${erro.message}`);
+
+          return 2;
+        }
+      }
+
+      registrarInfo(conteudo);
 
       return relatorio.aprovado ? 0 : 1;
     }
@@ -281,28 +272,17 @@ export async function executarAnaliseLogs({
     const resultado =
       caminhoManifesto === undefined
         ? await analisar(caminho)
-        : await analisarComManifesto(
-            caminho,
-            caminhoManifesto,
-          );
+        : await analisarComManifesto(caminho, caminhoManifesto);
 
     const relatorio = {
-      event:
-        "REFUND_RECONCILIATION_LOG_ANALYSIS",
+      event: "REFUND_RECONCILIATION_LOG_ANALYSIS",
 
-      timestamp:
-        new Date().toISOString(),
+      timestamp: new Date().toISOString(),
 
       ...resultado,
     };
 
-    registrarInfo(
-      JSON.stringify(
-        relatorio,
-        null,
-        2,
-      ),
-    );
+    registrarInfo(JSON.stringify(relatorio, null, 2));
 
     if (resultado.linhasInvalidas > 0) {
       return 1;
@@ -314,9 +294,7 @@ export async function executarAnaliseLogs({
 
     return resultado.integro ? 0 : 1;
   } catch (erro) {
-    registrarErro(
-      `Falha ao analisar logs: ${erro.message}`,
-    );
+    registrarErro(`Falha ao analisar logs: ${erro.message}`);
 
     return 2;
   }
@@ -324,22 +302,13 @@ export async function executarAnaliseLogs({
 
 const executadoDiretamente =
   process.argv[1] &&
-  import.meta.url ===
-    pathToFileURL(
-      resolve(process.argv[1]),
-    ).href;
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (executadoDiretamente) {
   try {
-    const argumentos =
-      interpretarArgumentosAnaliseLogs(
-        process.argv.slice(2),
-      );
+    const argumentos = interpretarArgumentosAnaliseLogs(process.argv.slice(2));
 
-    process.exitCode =
-      await executarAnaliseLogs(
-        argumentos,
-      );
+    process.exitCode = await executarAnaliseLogs(argumentos);
   } catch (erro) {
     console.error(erro.message);
 

@@ -619,3 +619,489 @@ describe("Integração real da CLI de análise de logs", () => {
     });
   });
 });
+
+// ==================================================
+// ETAPA 47.172.39.7.6
+// INTEGRAÇÃO REAL DA CLI DE EXPORTAÇÃO OPERACIONAL
+// ==================================================
+
+describe("Integração real da exportação operacional", () => {
+  const REF_APROVADA = "2026-11-26T17:00:00.000Z";
+
+  const REF_REPROVADA = "2026-11-26T20:45:00.000Z";
+
+  let pastaExportacao;
+  let arquivoLogs;
+  let arquivoManifesto;
+  let manifestoOriginal;
+
+  beforeAll(() => {
+    pastaExportacao = mkdtempSync(join(tmpdir(), "cyludus-cli-export-"));
+
+    arquivoLogs = join(pastaExportacao, "logs.jsonl");
+
+    arquivoManifesto = join(pastaExportacao, "manifesto.json");
+
+    manifestoOriginal = JSON.stringify(
+      {
+        schemaVersion: 1,
+
+        expectedExecutions: [
+          {
+            executionId: "550e8400-e29b-41d4-a716-446655441001",
+
+            scheduledAt: "2026-11-26T18:00:00.000Z",
+
+            expectedBy: "2026-11-26T18:30:00.000Z",
+          },
+        ],
+      },
+      null,
+      2,
+    );
+
+    writeFileSync(arquivoLogs, "", "utf8");
+
+    writeFileSync(arquivoManifesto, manifestoOriginal, "utf8");
+  });
+
+  afterAll(() => {
+    if (pastaExportacao) {
+      rmSync(pastaExportacao, {
+        recursive: true,
+        force: true,
+      });
+    }
+  });
+
+  function destino(nome) {
+    return join(pastaExportacao, nome);
+  }
+
+  function argumentosBaseExportacao(referencia = REF_APROVADA) {
+    return [
+      arquivoLogs,
+      arquivoManifesto,
+      "--operational",
+      "--reference",
+      referencia,
+    ];
+  }
+
+  function executarExportacao(caminhoSaida, referencia = REF_APROVADA) {
+    return executarProcesso([
+      ...argumentosBaseExportacao(referencia),
+      "--output",
+      caminhoSaida,
+    ]);
+  }
+
+  function confirmarArquivo(resultado, caminhoSaida, codigoEsperado) {
+    const relatorio = validarSaida(resultado, codigoEsperado);
+
+    expect(existsSync(caminhoSaida)).toBe(true);
+
+    const conteudo = readFileSync(caminhoSaida, "utf8");
+
+    expect(JSON.parse(conteudo)).toEqual(relatorio);
+
+    expect(conteudo).toBe(JSON.stringify(relatorio, null, 2) + "\n");
+
+    expect(relatorio.schemaVersion).toBe(1);
+
+    expect(relatorio.event).toBe("REFUND_RECONCILIATION_OPERATIONAL_REPORT");
+
+    return relatorio;
+  }
+
+  // ==================================================
+  // GRUPO 1 - EXPORTAÇÃO E CONTRATO JSON (6 TESTES)
+  // ==================================================
+
+  describe("Exportação e contrato JSON", () => {
+    it("exporta relatório aprovado com código 0", () => {
+      const saida = destino("aprovado.json");
+
+      const resultado = executarExportacao(saida);
+
+      const relatorio = confirmarArquivo(resultado, saida, 0);
+
+      expect(relatorio.aprovado).toBe(true);
+    });
+
+    it("exporta relatório reprovado com código 1", () => {
+      const saida = destino("reprovado.json");
+
+      const resultado = executarExportacao(saida, REF_REPROVADA);
+
+      const relatorio = confirmarArquivo(resultado, saida, 1);
+
+      expect(relatorio.aprovado).toBe(false);
+
+      expect(relatorio.resumo.totalVencidas).toBe(1);
+    });
+
+    it("preserva exatamente os oito campos do relatório", () => {
+      const saida = destino("contrato.json");
+
+      const relatorio = confirmarArquivo(executarExportacao(saida), saida, 0);
+
+      expect(Object.keys(relatorio).sort()).toEqual(
+        [
+          "schemaVersion",
+          "event",
+          "referencia",
+          "aprovado",
+          "resumo",
+          "indicadores",
+          "diagnosticos",
+          "analise",
+        ].sort(),
+      );
+    });
+
+    it("grava JSON UTF-8 sem BOM e com quebra final", () => {
+      const saida = destino("utf8.json");
+
+      confirmarArquivo(executarExportacao(saida), saida, 0);
+
+      const bytes = readFileSync(saida);
+
+      expect(bytes[0]).toBe(0x7b);
+
+      expect(bytes[bytes.length - 1]).toBe(0x0a);
+
+      expect(bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))).toBe(
+        false,
+      );
+    });
+
+    it("preserva o stdout do modo operacional", () => {
+      const saida = destino("stdout.json");
+
+      const semExportacao = executarProcesso(argumentosBaseExportacao());
+
+      const comExportacao = executarExportacao(saida);
+
+      confirmarArquivo(comExportacao, saida, 0);
+
+      expect(comExportacao.stdout).toBe(semExportacao.stdout);
+
+      expect(comExportacao.stderr).toBe("");
+    });
+
+    it("não cria arquivo quando output não é informado", () => {
+      const resultado = spawnSync(
+        process.execPath,
+        [SCRIPT, ...argumentosBaseExportacao()],
+        {
+          cwd: pastaExportacao,
+          encoding: "utf8",
+          shell: false,
+          timeout: 10000,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            ENABLE_REFUND_RECONCILIATION: "false",
+          },
+        },
+      );
+
+      expect(resultado.error).toBeUndefined();
+
+      expect(resultado.status).toBe(0);
+
+      expect(resultado.stderr).toBe("");
+
+      expect(JSON.parse(resultado.stdout).aprovado).toBe(true);
+
+      expect(existsSync(destino("relatorio.json"))).toBe(false);
+    });
+  });
+
+  // ==================================================
+  // GRUPO 2 - CAMINHOS E ARGUMENTOS VÁLIDOS (4 TESTES)
+  // ==================================================
+
+  describe("Caminhos e argumentos válidos", () => {
+    it("aceita output antes dos argumentos posicionais", () => {
+      const saida = destino("antecipado.json");
+
+      const resultado = executarProcesso([
+        "--output",
+        saida,
+        ...argumentosBaseExportacao(),
+      ]);
+
+      confirmarArquivo(resultado, saida, 0);
+    });
+
+    it("aceita espaços e caracteres Unicode", () => {
+      const saida = destino("relatório operacional com espaços.json");
+
+      confirmarArquivo(executarExportacao(saida), saida, 0);
+    });
+
+    it("aceita extensão JSON em letras maiúsculas", () => {
+      const saida = destino("maiusculo.JSON");
+
+      confirmarArquivo(executarExportacao(saida), saida, 0);
+    });
+
+    it("resolve caminho relativo ao diretório do processo", () => {
+      const nomeRelativo = "relativo-real.json";
+
+      const saida = destino(nomeRelativo);
+
+      const resultado = spawnSync(
+        process.execPath,
+        [SCRIPT, ...argumentosBaseExportacao(), "--output", nomeRelativo],
+        {
+          cwd: pastaExportacao,
+          encoding: "utf8",
+          shell: false,
+          timeout: 10000,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            ENABLE_REFUND_RECONCILIATION: "false",
+          },
+        },
+      );
+
+      expect(resultado.error).toBeUndefined();
+
+      expect(resultado.signal).toBeNull();
+
+      confirmarArquivo(
+        {
+          codigo: resultado.status,
+          stdout: resultado.stdout,
+          stderr: resultado.stderr,
+        },
+        saida,
+        0,
+      );
+    });
+  });
+
+  // ==================================================
+  // GRUPO 3 - SEGURANÇA E PRESERVAÇÃO (5 TESTES)
+  // ==================================================
+
+  describe("Segurança e preservação dos arquivos", () => {
+    it("impede sobrescrita de arquivo existente", () => {
+      const saida = destino("existente.json");
+
+      const original = '{"preservar":true}';
+
+      writeFileSync(saida, original, "utf8");
+
+      const resultado = executarExportacao(saida);
+
+      validarErro(resultado, "Falha ao exportar relatório");
+
+      expect(resultado.stderr).toContain("já existe");
+
+      expect(readFileSync(saida, "utf8")).toBe(original);
+    });
+
+    it("preserva o manifesto utilizado como entrada", () => {
+      const resultado = executarExportacao(arquivoManifesto);
+
+      validarErro(resultado, "Falha ao exportar relatório");
+
+      expect(readFileSync(arquivoManifesto, "utf8")).toBe(manifestoOriginal);
+    });
+
+    it("preserva o arquivo original de logs JSONL", () => {
+      const resultado = executarExportacao(arquivoLogs);
+
+      validarErro(resultado, "extensão .json");
+
+      expect(readFileSync(arquivoLogs, "utf8")).toBe("");
+    });
+
+    it("não cria diretórios pais inexistentes", () => {
+      const pastaAusente = destino("pasta-ausente");
+
+      const saida = join(pastaAusente, "relatorio.json");
+
+      const resultado = executarExportacao(saida);
+
+      validarErro(resultado, "Falha ao exportar relatório");
+
+      expect(existsSync(pastaAusente)).toBe(false);
+
+      expect(existsSync(saida)).toBe(false);
+    });
+
+    it("prioriza código 2 quando relatório reprovado não pode ser exportado", () => {
+      const saida = destino("reprovado-existente.json");
+
+      writeFileSync(saida, "original", "utf8");
+
+      const resultado = executarExportacao(saida, REF_REPROVADA);
+
+      validarErro(resultado, "Falha ao exportar relatório");
+
+      expect(readFileSync(saida, "utf8")).toBe("original");
+    });
+  });
+
+  // ==================================================
+  // GRUPO 4 - ARGUMENTOS INVÁLIDOS (6 TESTES)
+  // ==================================================
+
+  describe("Argumentos inválidos de exportação", () => {
+    it("rejeita output no modo simples", () => {
+      const saida = destino("modo-simples.json");
+
+      const resultado = executarProcesso([arquivoLogs, "--output", saida]);
+
+      validarErro(resultado, "A exportação exige o modo operacional.");
+
+      expect(existsSync(saida)).toBe(false);
+    });
+
+    it("rejeita output com manifesto sem modo operacional", () => {
+      const saida = destino("modo-manifesto.json");
+
+      const resultado = executarProcesso([
+        arquivoLogs,
+        arquivoManifesto,
+        "--output",
+        saida,
+      ]);
+
+      validarErro(resultado, "A exportação exige o modo operacional.");
+
+      expect(existsSync(saida)).toBe(false);
+    });
+
+    it("rejeita output sem valor", () => {
+      const resultado = executarProcesso([
+        ...argumentosBaseExportacao(),
+        "--output",
+      ]);
+
+      validarErro(resultado, "Informe um valor para --output.");
+    });
+
+    it("rejeita output duplicado sem criar arquivos", () => {
+      const saidaA = destino("duplicado-a.json");
+
+      const saidaB = destino("duplicado-b.json");
+
+      const resultado = executarProcesso([
+        ...argumentosBaseExportacao(),
+        "--output",
+        saidaA,
+        "--output",
+        saidaB,
+      ]);
+
+      validarErro(resultado, "mais de uma vez");
+
+      expect(existsSync(saidaA)).toBe(false);
+
+      expect(existsSync(saidaB)).toBe(false);
+    });
+
+    it("rejeita extensão incompatível", () => {
+      const saida = destino("invalido.txt");
+
+      const resultado = executarExportacao(saida);
+
+      validarErro(resultado, "extensão .json");
+
+      expect(existsSync(saida)).toBe(false);
+    });
+
+    it("rejeita exportação sem referência temporal", () => {
+      const saida = destino("sem-referencia.json");
+
+      const resultado = executarProcesso([
+        arquivoLogs,
+        arquivoManifesto,
+        "--operational",
+        "--output",
+        saida,
+      ]);
+
+      validarErro(resultado, "Informe um timestamp UTC de referência válido.");
+
+      expect(existsSync(saida)).toBe(false);
+    });
+  });
+
+  // ==================================================
+  // GRUPO 5 - FALHAS E DETERMINISMO (3 TESTES)
+  // ==================================================
+
+  describe("Falhas de análise e determinismo", () => {
+    it("não exporta quando o arquivo de logs não existe", () => {
+      const saida = destino("logs-ausentes.json");
+
+      const resultado = executarProcesso([
+        destino("inexistente.jsonl"),
+        arquivoManifesto,
+        "--operational",
+        "--reference",
+        REF_APROVADA,
+        "--output",
+        saida,
+      ]);
+
+      validarErro(resultado, "Falha ao analisar logs");
+
+      expect(existsSync(saida)).toBe(false);
+    });
+
+    it("não exporta quando o manifesto contém JSON inválido", () => {
+      const manifestoInvalido = destino("manifesto-invalido.json");
+
+      const saida = destino("resultado-manifesto-invalido.json");
+
+      writeFileSync(manifestoInvalido, "{json invalido", "utf8");
+
+      const resultado = executarProcesso([
+        arquivoLogs,
+        manifestoInvalido,
+        "--operational",
+        "--reference",
+        REF_APROVADA,
+        "--output",
+        saida,
+      ]);
+
+      validarErro(resultado, "Falha ao analisar logs");
+
+      expect(existsSync(saida)).toBe(false);
+
+      expect(readFileSync(manifestoInvalido, "utf8")).toBe("{json invalido");
+    });
+
+    it("produz arquivos idênticos em execuções independentes", () => {
+      const saidaA = destino("determinismo-a.json");
+
+      const saidaB = destino("determinismo-b.json");
+
+      const resultadoA = executarExportacao(saidaA);
+
+      const resultadoB = executarExportacao(saidaB);
+
+      confirmarArquivo(resultadoA, saidaA, 0);
+
+      confirmarArquivo(resultadoB, saidaB, 0);
+
+      expect(resultadoA.stdout).toBe(resultadoB.stdout);
+
+      expect(readFileSync(saidaA)).toEqual(readFileSync(saidaB));
+
+      expect(readFileSync(arquivoManifesto, "utf8")).toBe(manifestoOriginal);
+
+      expect(readFileSync(arquivoLogs, "utf8")).toBe("");
+    });
+  });
+});

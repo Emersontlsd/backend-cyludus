@@ -1125,3 +1125,561 @@ describe("Consolidacao dos cenarios exploratorios da CLI", () => {
     });
   });
 });
+
+// ==================================================
+// ETAPA 47.172.39.7.5
+// TESTES UNITÁRIOS DA CLI DE EXPORTAÇÃO OPERACIONAL
+// ==================================================
+
+describe("Exportação operacional pela CLI", () => {
+  const REFERENCIA_EXPORTACAO = "2026-11-26T20:45:00.000Z";
+
+  const LOGS = "logs/reconciliacao.jsonl";
+
+  const MANIFESTO = "manifesto.json";
+
+  const SAIDA = "reports/relatorio.json";
+
+  function argumentosBase() {
+    return [
+      LOGS,
+      MANIFESTO,
+      "--operational",
+      "--reference",
+      REFERENCIA_EXPORTACAO,
+    ];
+  }
+
+  function criarRelatorioExportacao(aprovado = true) {
+    return gerarRelatorioLogsReconciliacao(
+      "",
+      {
+        schemaVersion: 1,
+
+        expectedExecutions: aprovado
+          ? []
+          : [
+              {
+                executionId: "550e8400-e29b-41d4-a716-446655440901",
+
+                scheduledAt: "2026-11-26T18:00:00.000Z",
+
+                expectedBy: "2026-11-26T18:30:00.000Z",
+              },
+            ],
+      },
+      {
+        referencia: REFERENCIA_EXPORTACAO,
+      },
+    );
+  }
+
+  function criarContextoExportacao(aprovado = true) {
+    const relatorio = criarRelatorioExportacao(aprovado);
+
+    const dependencias = {
+      caminho: LOGS,
+
+      caminhoManifesto: MANIFESTO,
+
+      operacional: true,
+
+      referencia: REFERENCIA_EXPORTACAO,
+
+      caminhoSaida: SAIDA,
+
+      analisar: vi.fn(),
+
+      analisarComManifesto: vi.fn(),
+
+      analisarOperacional: vi.fn().mockResolvedValue(relatorio),
+
+      exportar: vi.fn().mockResolvedValue({
+        caminho: SAIDA,
+        bytesEscritos: 100,
+      }),
+
+      registrarInfo: vi.fn(),
+
+      registrarErro: vi.fn(),
+    };
+
+    return {
+      relatorio,
+      dependencias,
+    };
+  }
+
+  // ==================================================
+  // GRUPO 1 - ARGUMENTOS VÁLIDOS (10 TESTES)
+  // ==================================================
+
+  describe("Argumentos válidos de exportação", () => {
+    it("interpreta a opção --output", () => {
+      const resultado = interpretarArgumentosAnaliseLogs([
+        ...argumentosBase(),
+        "--output",
+        SAIDA,
+      ]);
+
+      expect(resultado).toEqual({
+        caminho: LOGS,
+        caminhoManifesto: MANIFESTO,
+        operacional: true,
+        referencia: REFERENCIA_EXPORTACAO,
+        caminhoSaida: SAIDA,
+      });
+    });
+
+    it("aceita --output antes dos posicionais", () => {
+      const resultado = interpretarArgumentosAnaliseLogs([
+        "--output",
+        SAIDA,
+        ...argumentosBase(),
+      ]);
+
+      expect(resultado.caminhoSaida).toBe(SAIDA);
+    });
+
+    it("aceita --output entre os posicionais", () => {
+      const resultado = interpretarArgumentosAnaliseLogs([
+        LOGS,
+        "--output",
+        SAIDA,
+        MANIFESTO,
+        "--operational",
+        "--reference",
+        REFERENCIA_EXPORTACAO,
+      ]);
+
+      expect(resultado.caminho).toBe(LOGS);
+      expect(resultado.caminhoManifesto).toBe(MANIFESTO);
+      expect(resultado.caminhoSaida).toBe(SAIDA);
+    });
+
+    it.each([
+      "relatorio.json",
+      "./reports/relatorio.json",
+      "reports/relatorio.JSON",
+      "reports/relatorio.JsOn",
+      "reports/relatório operacional.json",
+      "C:/reports/relatorio.json",
+    ])("aceita o caminho %s", (caminho) => {
+      const resultado = interpretarArgumentosAnaliseLogs([
+        ...argumentosBase(),
+        "--output",
+        caminho,
+      ]);
+
+      expect(resultado.caminhoSaida).toBe(caminho);
+    });
+
+    it("preserva o contrato sem a opção --output", () => {
+      const resultado = interpretarArgumentosAnaliseLogs(argumentosBase());
+
+      expect(resultado).toEqual({
+        caminho: LOGS,
+        caminhoManifesto: MANIFESTO,
+        operacional: true,
+        referencia: REFERENCIA_EXPORTACAO,
+      });
+
+      expect(resultado).not.toHaveProperty("caminhoSaida");
+    });
+  });
+
+  // ==================================================
+  // GRUPO 2 - ARGUMENTOS INVÁLIDOS (16 TESTES)
+  // ==================================================
+
+  describe("Argumentos inválidos de exportação", () => {
+    it.each([
+      ["valor ausente", ["--output"]],
+      ["valor vazio", ["--output", ""]],
+      ["somente espaços", ["--output", "   "]],
+      ["valor nulo", ["--output", null]],
+      ["valor numérico", ["--output", 123]],
+      ["valor booleano", ["--output", true]],
+      ["outra opção", ["--output", "--operational"]],
+      ["extensão TXT", ["--output", "relatorio.txt"]],
+      ["extensão JSONL", ["--output", "relatorio.jsonl"]],
+      ["sem extensão", ["--output", "relatorio"]],
+      ["caractere nulo", ["--output", "relatorio\0.json"]],
+      ["opção duplicada", ["--output", SAIDA, "--output", "outro.json"]],
+    ])("rejeita %s", (_, argumentos) => {
+      expect(() =>
+        interpretarArgumentosAnaliseLogs([...argumentosBase(), ...argumentos]),
+      ).toThrow(TypeError);
+    });
+
+    it("rejeita exportação sem modo operacional", () => {
+      expect(() =>
+        interpretarArgumentosAnaliseLogs([LOGS, "--output", SAIDA]),
+      ).toThrow("A exportação exige o modo operacional.");
+    });
+
+    it("rejeita exportação com manifesto sem modo operacional", () => {
+      expect(() =>
+        interpretarArgumentosAnaliseLogs([LOGS, MANIFESTO, "--output", SAIDA]),
+      ).toThrow("A exportação exige o modo operacional.");
+    });
+
+    it("rejeita exportação operacional sem referência", () => {
+      expect(() =>
+        interpretarArgumentosAnaliseLogs([
+          LOGS,
+          MANIFESTO,
+          "--operational",
+          "--output",
+          SAIDA,
+        ]),
+      ).toThrow("Informe um timestamp UTC de referência válido.");
+    });
+
+    it("rejeita exportação operacional sem manifesto", () => {
+      expect(() =>
+        interpretarArgumentosAnaliseLogs([
+          LOGS,
+          "--operational",
+          "--reference",
+          REFERENCIA_EXPORTACAO,
+          "--output",
+          SAIDA,
+        ]),
+      ).toThrow("O modo operacional exige um manifesto.");
+    });
+  });
+
+  // ==================================================
+  // GRUPO 3 - INTEGRAÇÃO COM O EXPORTADOR (10 TESTES)
+  // ==================================================
+
+  describe("Integração com o exportador", () => {
+    it("retorna código 0 após exportação aprovada", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(0);
+    });
+
+    it("retorna código 1 após exportação reprovada", async () => {
+      const { dependencias } = criarContextoExportacao(false);
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(1);
+    });
+
+    it("encaminha os argumentos corretos ao analisador", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      await executarAnaliseLogs(dependencias);
+
+      expect(dependencias.analisarOperacional).toHaveBeenCalledWith(
+        LOGS,
+        MANIFESTO,
+        {
+          referencia: REFERENCIA_EXPORTACAO,
+        },
+      );
+    });
+
+    it("encaminha o relatório e o destino ao exportador", async () => {
+      const { dependencias, relatorio } = criarContextoExportacao();
+
+      await executarAnaliseLogs(dependencias);
+
+      expect(dependencias.exportar).toHaveBeenCalledWith(relatorio, SAIDA);
+
+      expect(dependencias.exportar.mock.calls[0][0]).toBe(relatorio);
+    });
+
+    it("executa a exportação somente uma vez", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      await executarAnaliseLogs(dependencias);
+
+      expect(dependencias.exportar).toHaveBeenCalledOnce();
+    });
+
+    it("publica somente o JSON do relatório", async () => {
+      const { dependencias, relatorio } = criarContextoExportacao();
+
+      await executarAnaliseLogs(dependencias);
+
+      expect(dependencias.registrarInfo).toHaveBeenCalledExactlyOnceWith(
+        JSON.stringify(relatorio, null, 2),
+      );
+    });
+
+    it("não registra erros após exportação bem-sucedida", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      await executarAnaliseLogs(dependencias);
+
+      expect(dependencias.registrarErro).not.toHaveBeenCalled();
+    });
+
+    it("respeita a ordem de análise, exportação e publicação", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      await executarAnaliseLogs(dependencias);
+
+      const ordemAnalise =
+        dependencias.analisarOperacional.mock.invocationCallOrder[0];
+
+      const ordemExportacao = dependencias.exportar.mock.invocationCallOrder[0];
+
+      const ordemPublicacao =
+        dependencias.registrarInfo.mock.invocationCallOrder[0];
+
+      expect(ordemAnalise).toBeLessThan(ordemExportacao);
+
+      expect(ordemExportacao).toBeLessThan(ordemPublicacao);
+    });
+
+    it("aguarda a conclusão da exportação antes de publicar", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      let concluirExportacao;
+      let sinalizarInicio;
+
+      const iniciouExportacao = new Promise((resolve) => {
+        sinalizarInicio = resolve;
+      });
+
+      dependencias.exportar.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            concluirExportacao = resolve;
+            sinalizarInicio();
+          }),
+      );
+
+      const execucao = executarAnaliseLogs(dependencias);
+
+      await iniciouExportacao;
+
+      try {
+        expect(dependencias.exportar).toHaveBeenCalledOnce();
+
+        expect(dependencias.registrarInfo).not.toHaveBeenCalled();
+      } finally {
+        concluirExportacao({
+          caminho: SAIDA,
+          bytesEscritos: 100,
+        });
+      }
+
+      expect(await execucao).toBe(0);
+
+      expect(dependencias.registrarInfo).toHaveBeenCalledOnce();
+    });
+
+    it("preserva o relatório original após a exportação", async () => {
+      const { dependencias, relatorio } = criarContextoExportacao();
+
+      const original = structuredClone(relatorio);
+
+      await executarAnaliseLogs(dependencias);
+
+      expect(relatorio).toEqual(original);
+    });
+  });
+
+  // ==================================================
+  // GRUPO 4 - BLOQUEIO DE PROCESSAMENTO (10 TESTES)
+  // ==================================================
+
+  describe("Bloqueio de processamento indevido", () => {
+    it.each([
+      ["destino vazio", { caminhoSaida: "" }],
+      ["destino com espaços", { caminhoSaida: "   " }],
+      ["destino nulo", { caminhoSaida: null }],
+      ["destino numérico", { caminhoSaida: 123 }],
+      ["destino booleano", { caminhoSaida: true }],
+      ["extensão inválida", { caminhoSaida: "relatorio.txt" }],
+      ["caractere nulo", { caminhoSaida: "relatorio\0.json" }],
+      ["modo não operacional", { operacional: false, referencia: undefined }],
+      ["referência ausente", { referencia: undefined }],
+      ["manifesto ausente", { caminhoManifesto: undefined }],
+    ])("bloqueia %s antes da análise", async (_, alteracoes) => {
+      const { dependencias } = criarContextoExportacao();
+
+      Object.assign(dependencias, alteracoes);
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(2);
+
+      expect(dependencias.analisar).not.toHaveBeenCalled();
+
+      expect(dependencias.analisarComManifesto).not.toHaveBeenCalled();
+
+      expect(dependencias.analisarOperacional).not.toHaveBeenCalled();
+
+      expect(dependencias.exportar).not.toHaveBeenCalled();
+
+      expect(dependencias.registrarInfo).not.toHaveBeenCalled();
+
+      expect(dependencias.registrarErro).toHaveBeenCalledOnce();
+    });
+  });
+
+  // ==================================================
+  // GRUPO 5 - FALHAS DE EXPORTAÇÃO E ANÁLISE (10 TESTES)
+  // ==================================================
+
+  describe("Falhas de exportação e análise", () => {
+    it.each(["EEXIST", "EACCES", "ENOENT", "ENOSPC", "EIO", "EPERM"])(
+      "retorna código 2 após falha %s",
+      async (codigoErro) => {
+        const { dependencias } = criarContextoExportacao();
+
+        const erro = Object.assign(new Error(`Falha simulada: ${codigoErro}`), {
+          code: codigoErro,
+        });
+
+        dependencias.exportar.mockRejectedValue(erro);
+
+        expect(await executarAnaliseLogs(dependencias)).toBe(2);
+
+        expect(dependencias.registrarInfo).not.toHaveBeenCalled();
+
+        expect(dependencias.registrarErro).toHaveBeenCalledExactlyOnceWith(
+          `Falha ao exportar relatório: ${erro.message}`,
+        );
+      },
+    );
+
+    it("prioriza código 2 sobre relatório reprovado", async () => {
+      const { dependencias } = criarContextoExportacao(false);
+
+      dependencias.exportar.mockRejectedValue(new Error("Falha na exportação"));
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(2);
+
+      expect(dependencias.registrarInfo).not.toHaveBeenCalled();
+    });
+
+    it("trata AggregateError durante a exportação", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      const erro = new AggregateError(
+        [new Error("Falha de escrita"), new Error("Falha de remoção")],
+        "Falha na exportação ou na limpeza do arquivo.",
+      );
+
+      dependencias.exportar.mockRejectedValue(erro);
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(2);
+
+      expect(dependencias.registrarErro).toHaveBeenCalledExactlyOnceWith(
+        `Falha ao exportar relatório: ${erro.message}`,
+      );
+
+      expect(dependencias.registrarInfo).not.toHaveBeenCalled();
+    });
+
+    it("não exporta quando a análise operacional falha", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      dependencias.analisarOperacional.mockRejectedValue(
+        new Error("Falha de análise simulada"),
+      );
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(2);
+
+      expect(dependencias.exportar).not.toHaveBeenCalled();
+
+      expect(dependencias.registrarInfo).not.toHaveBeenCalled();
+
+      expect(dependencias.registrarErro).toHaveBeenCalledExactlyOnceWith(
+        "Falha ao analisar logs: Falha de análise simulada",
+      );
+    });
+
+    it("não exporta quando a serialização inicial falha", async () => {
+      const { dependencias, relatorio } = criarContextoExportacao();
+
+      dependencias.analisarOperacional.mockResolvedValue({
+        ...relatorio,
+        campoInvalido: 100n,
+      });
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(2);
+
+      expect(dependencias.exportar).not.toHaveBeenCalled();
+
+      expect(dependencias.registrarInfo).not.toHaveBeenCalled();
+
+      expect(dependencias.registrarErro).toHaveBeenCalledOnce();
+    });
+  });
+
+  // ==================================================
+  // GRUPO 6 - COMPATIBILIDADE (4 TESTES)
+  // ==================================================
+
+  describe("Compatibilidade sem exportação", () => {
+    it.each([true, false])(
+      "preserva modo operacional sem exportação: aprovado=%s",
+      async (aprovado) => {
+        const { dependencias, relatorio } = criarContextoExportacao(aprovado);
+
+        delete dependencias.caminhoSaida;
+
+        expect(await executarAnaliseLogs(dependencias)).toBe(aprovado ? 0 : 1);
+
+        expect(dependencias.exportar).not.toHaveBeenCalled();
+
+        expect(dependencias.registrarInfo).toHaveBeenCalledExactlyOnceWith(
+          JSON.stringify(relatorio, null, 2),
+        );
+      },
+    );
+
+    it("preserva o modo simples sem exportação", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      delete dependencias.caminhoSaida;
+      delete dependencias.caminhoManifesto;
+      delete dependencias.referencia;
+
+      dependencias.operacional = false;
+
+      dependencias.analisar.mockResolvedValue(resultadoIntegro());
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(0);
+
+      expect(dependencias.analisar).toHaveBeenCalledExactlyOnceWith(LOGS);
+
+      expect(dependencias.exportar).not.toHaveBeenCalled();
+
+      expect(dependencias.analisarOperacional).not.toHaveBeenCalled();
+    });
+
+    it("preserva o modo com manifesto sem exportação", async () => {
+      const { dependencias } = criarContextoExportacao();
+
+      delete dependencias.caminhoSaida;
+      delete dependencias.referencia;
+
+      dependencias.operacional = false;
+
+      dependencias.analisarComManifesto.mockResolvedValue({
+        aprovado: true,
+        integridade: { integro: true },
+        completude: { completo: true },
+        linhasIgnoradas: 0,
+        linhasInvalidas: 0,
+      });
+
+      expect(await executarAnaliseLogs(dependencias)).toBe(0);
+
+      expect(dependencias.analisarComManifesto).toHaveBeenCalledExactlyOnceWith(
+        LOGS,
+        MANIFESTO,
+      );
+
+      expect(dependencias.exportar).not.toHaveBeenCalled();
+
+      expect(dependencias.analisarOperacional).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -23,4 +23,7 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
+# Relatórios operacionais gerados localmente
+/reports/refund-reconciliation/
+
 logins.txt

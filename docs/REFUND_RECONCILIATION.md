@@ -3285,3 +3285,1040 @@ no contrato de execução financeira.
 
 A regressão consolidada foi aprovada,
 sem falhas nos testes automatizados executados.
+
+---
+
+## 24. Persistência e exportação dos relatórios operacionais
+
+### 24.1. Objetivo
+
+A exportação dos relatórios operacionais permite
+persistir localmente os resultados produzidos pelo
+monitoramento consolidado das execuções de reconciliação.
+
+A funcionalidade possibilita:
+
+- Preservar evidências operacionais.
+- Armazenar relatórios para consultas posteriores.
+- Comparar resultados de diferentes períodos.
+- Apoiar auditorias operacionais.
+- Investigar inconsistências identificadas.
+- Integrar relatórios com ferramentas externas.
+- Preservar diagnósticos de relatórios reprovados.
+
+A exportação não executa operações financeiras
+e não modifica os registros de pagamentos,
+estornos ou inscrições.
+
+### 24.2. Arquitetura da funcionalidade
+
+A funcionalidade foi implementada no módulo:
+
+`src/modules/monitoring/refund-reconciliation.export.js`
+
+O módulo possui responsabilidade exclusiva
+pela validação, serialização e persistência
+local dos relatórios operacionais.
+
+O fluxo de processamento é composto por:
+
+1. Leitura dos registros operacionais.
+2. Leitura do manifesto de execuções.
+3. Análise consolidada dos registros.
+4. Geração do relatório operacional.
+5. Validação do relatório.
+6. Validação do caminho de exportação.
+7. Serialização do conteúdo.
+8. Criação exclusiva do arquivo.
+9. Gravação e fechamento do arquivo.
+10. Publicação do relatório pela CLI.
+
+A exportação permanece opcional.
+
+O comportamento dos modos anteriores
+de análise de logs foi preservado.
+
+### 24.3. Interface pública do exportador
+
+O módulo disponibiliza a função assíncrona:
+
+```javascript
+exportarRelatorioOperacionalReconciliacao(relatorio, caminho);
+```
+
+Parâmetros:
+
+| Parâmetro | Tipo   | Descrição                          |
+| --------- | ------ | ---------------------------------- |
+| relatorio | object | Relatório operacional consolidado  |
+| caminho   | string | Caminho do arquivo JSON de destino |
+
+A função retorna uma Promise contendo
+os metadados da exportação realizada.
+
+Exemplo de utilização:
+
+```javascript
+import { exportarRelatorioOperacionalReconciliacao } from "./src/modules/monitoring/refund-reconciliation.export.js";
+
+const resultado = await exportarRelatorioOperacionalReconciliacao(
+  relatorio,
+  "./reports/refund-reconciliation/relatorio.json",
+);
+```
+
+O diretório de destino deve existir previamente.
+
+### 24.4. Contrato de retorno
+
+Após uma exportação bem-sucedida,
+a função retorna um objeto com os campos:
+
+| Campo         | Tipo   | Descrição                          |
+| ------------- | ------ | ---------------------------------- |
+| caminho       | string | Caminho absoluto do arquivo        |
+| bytesEscritos | number | Quantidade de bytes UTF-8 gravados |
+
+O retorno não contém informações financeiras
+adicionais nem modifica o relatório original.
+
+A quantidade de bytes é calculada utilizando
+a codificação UTF-8.
+
+O resultado representa a conclusão da gravação
+e do fechamento do arquivo pelo Node.js.
+
+Não representa uma garantia de persistência
+física em disco após falha do sistema operacional.
+
+### 24.5. Preservação do contrato operacional
+
+A exportação mantém o contrato do relatório
+consolidado definido na seção anterior.
+
+Os oito campos obrigatórios são:
+
+| Campo         | Tipo    |
+| ------------- | ------- |
+| schemaVersion | number  |
+| event         | string  |
+| referencia    | string  |
+| aprovado      | boolean |
+| resumo        | object  |
+| indicadores   | object  |
+| diagnosticos  | object  |
+| analise       | object  |
+
+A versão do contrato permanece igual a 1.
+
+O identificador do evento permanece:
+
+```text
+REFUND_RECONCILIATION_OPERATIONAL_REPORT
+```
+
+A exportação não introduz um novo timestamp
+nem modifica a referência temporal utilizada
+na geração do relatório.
+
+### 24.6. Validação estrutural do relatório
+
+Antes de iniciar operações de escrita,
+o exportador valida:
+
+- Existência de um objeto de relatório.
+- Compatibilidade da versão do contrato.
+- Identificador do evento operacional.
+- Referência temporal válida.
+- Tipo booleano do campo aprovado.
+- Existência do objeto resumo.
+- Existência do objeto indicadores.
+- Existência do objeto diagnosticos.
+- Existência do objeto analise.
+
+Os campos estruturais obrigatórios
+não podem ser nulos ou arrays.
+
+A validação realizada pelo exportador
+é estrutural.
+
+O módulo não recalcula indicadores,
+não reprocessa os registros operacionais
+e não substitui as validações de domínio
+do gerador do relatório consolidado.
+
+### 24.7. Validação temporal
+
+A referência temporal deve utilizar
+o formato ISO 8601 UTC canônico,
+com precisão de milissegundos.
+
+Exemplo:
+
+```text
+2026-11-26T20:45:00.000Z
+```
+
+A validação verifica o formato,
+a existência da data e sua representação
+canônica em UTC.
+
+Referências inválidas são rejeitadas
+antes da criação do arquivo.
+
+### 24.8. Formato de serialização
+
+O relatório é persistido utilizando JSON.
+
+Características da serialização:
+
+- Codificação UTF-8.
+- Ausência de BOM.
+- Indentação de dois espaços.
+- Quebra de linha ao final do conteúdo.
+- Preservação dos campos serializáveis.
+- Preservação da referência temporal.
+- Ausência de timestamp adicional.
+- Ausência de alterações no relatório original.
+
+A serialização utiliza os recursos nativos
+do JavaScript e do Node.js.
+
+Não foram introduzidas dependências externas.
+
+### 24.9. Valores incompatíveis com JSON
+
+O exportador rejeita valores incompatíveis
+identificados durante a serialização.
+
+Entre os valores rejeitados estão:
+
+- undefined.
+- Funções.
+- Valores Symbol.
+- Valores BigInt.
+- NaN.
+- Infinity.
+- -Infinity.
+- Referências circulares.
+
+A validação ocorre antes da abertura
+do arquivo de destino.
+
+Após a serialização, a estrutura resultante
+é novamente validada.
+
+O contrato é destinado a relatórios
+operacionais compostos por dados JSON.
+
+Objetos JavaScript arbitrários, propriedades
+não enumeráveis, chaves Symbol e objetos
+com comportamento personalizado de serialização
+não possuem garantia de preservação integral.
+
+### 24.10. Determinismo da exportação
+
+Relatórios com conteúdo e ordem de propriedades
+idênticos produzem arquivos com conteúdo
+JSON equivalente byte a byte.
+
+A exportação não adiciona informações
+dependentes do horário de gravação.
+
+A escolha de um caminho de destino diferente
+não modifica o conteúdo do relatório.
+
+A funcionalidade não implementa ordenação
+canônica de propriedades JSON.
+
+### 24.11. Validação dos caminhos de destino
+
+O caminho de exportação deve ser uma string
+não vazia e possuir extensão JSON.
+
+São aceitos:
+
+- Caminhos absolutos.
+- Caminhos relativos.
+- Caminhos com espaços.
+- Caminhos com caracteres Unicode.
+- Extensões .json, .JSON e variações de caixa.
+- Caminhos em diretórios previamente existentes.
+
+São rejeitados:
+
+- Caminhos ausentes.
+- Valores nulos.
+- Valores de tipos incompatíveis.
+- Strings vazias.
+- Strings compostas somente por espaços.
+- Caminhos contendo caractere nulo.
+- Caminhos sem extensão JSON.
+
+O caminho é convertido para sua representação
+absoluta antes da abertura do arquivo.
+
+### 24.12. Resolução de caminhos relativos
+
+Os caminhos relativos são resolvidos
+a partir do diretório de trabalho
+do processo Node.js.
+
+Os testes automatizados verificam
+explicitamente a utilização de caminhos
+não absolutos.
+
+No ambiente Windows, os diretórios
+temporários dos testes unitários são criados
+na mesma unidade do projeto.
+
+Essa estratégia evita que caminhos entre
+unidades diferentes sejam incorretamente
+considerados caminhos relativos.
+
+Os testes de integração também verificam
+a resolução de caminhos relativos utilizando
+o diretório de trabalho do subprocesso.
+
+### 24.13. Diretórios de destino
+
+O exportador não cria automaticamente
+diretórios de destino.
+
+Caso o diretório pai não exista,
+a operação retorna erro.
+
+Essa decisão evita a criação involuntária
+de estruturas de armazenamento.
+
+O operador deve preparar previamente
+um diretório apropriado e confiável.
+
+### 24.14. Criação exclusiva de arquivos
+
+O arquivo de destino é aberto utilizando
+o modo exclusivo de criação do Node.js.
+
+```javascript
+open(caminhoAbsoluto, "wx", 0o600);
+```
+
+O modo wx impede a abertura para escrita
+de um arquivo que já exista no destino.
+
+Caso o arquivo exista, a operação é rejeitada.
+
+A criação exclusiva evita a necessidade
+de uma verificação separada de existência
+antes da abertura do arquivo.
+
+### 24.15. Prevenção de sobrescrita
+
+A funcionalidade não sobrescreve
+arquivos existentes.
+
+Essa proteção também se aplica
+a arquivos existentes sem conteúdo.
+
+Quando o sistema operacional retorna EEXIST,
+o exportador disponibiliza uma mensagem
+indicando que o arquivo já existe.
+
+O erro original permanece disponível
+na propriedade cause.
+
+A exportação não oferece uma opção
+para forçar a sobrescrita.
+
+### 24.16. Preservação dos arquivos de entrada
+
+Os arquivos utilizados na análise operacional
+devem permanecer inalterados.
+
+O exportador impede a sobrescrita
+de um manifesto JSON existente.
+
+Arquivos JSONL não são aceitos
+como destinos de exportação.
+
+Arquivos JSON existentes utilizados
+como entrada também são protegidos
+pela criação exclusiva.
+
+Os testes de integração verificam
+a preservação dos arquivos originais.
+
+### 24.17. Exportações concorrentes
+
+A criação exclusiva permite que múltiplas
+tentativas de exportação utilizem
+o mesmo caminho sem sobrescrita.
+
+Quando várias operações válidas disputam
+um destino inicialmente inexistente,
+somente uma operação deve obter
+a criação exclusiva do arquivo.
+
+As demais operações recebem erro
+de existência do destino.
+
+Os testes verificam:
+
+- Duas exportações simultâneas.
+- Dez exportações simultâneas.
+- Cinquenta exportações simultâneas.
+- Relatórios diferentes disputando o mesmo destino.
+- Exportações para destinos independentes.
+- Caminhos equivalentes disputando o mesmo destino.
+
+A proteção está relacionada à criação
+exclusiva do arquivo no sistema de arquivos.
+
+Não representa um mecanismo de bloqueio
+distribuído de operações financeiras.
+
+### 24.18. Links e caminhos equivalentes
+
+A funcionalidade foi submetida a testes
+envolvendo caminhos equivalentes
+e links do sistema de arquivos.
+
+Foram considerados:
+
+- Caminhos absolutos e relativos equivalentes.
+- Segmentos de caminho representados por ponto.
+- Segmentos de caminho representados por dois pontos.
+- Links físicos para arquivos existentes.
+- Links simbólicos para arquivos existentes.
+- Links simbólicos sem destino existente.
+
+Os testes de links simbólicos dependem
+das permissões do sistema operacional.
+
+A validação completa desses cenários
+deve ser realizada em ambiente compatível.
+
+A funcionalidade não implementa isolamento
+de caminhos em um diretório obrigatório.
+
+### 24.19. Permissões dos arquivos
+
+A criação do arquivo solicita o modo 0o600.
+
+Em sistemas compatíveis com permissões POSIX,
+esse modo restringe o acesso ao proprietário,
+considerando as características do sistema
+de arquivos e a configuração do ambiente.
+
+No Windows, esse modo não substitui
+a configuração das listas de controle
+de acesso do sistema de arquivos.
+
+O operador é responsável por garantir
+que o diretório de exportação possua
+permissões adequadas.
+
+### 24.20. Tratamento de falhas de abertura
+
+Falhas durante a abertura do arquivo
+interrompem a exportação.
+
+Entre os cenários considerados estão:
+
+| Código | Descrição                        |
+| ------ | -------------------------------- |
+| EEXIST | Destino existente                |
+| ENOENT | Caminho ou diretório inexistente |
+| EACCES | Acesso negado                    |
+| EPERM  | Operação não permitida           |
+
+Quando a abertura falha, o exportador
+não tenta remover o arquivo de destino.
+
+Essa estratégia evita a remoção indevida
+de arquivos que não foram criados
+pela operação atual.
+
+### 24.21. Tratamento de falhas de gravação
+
+Após a criação exclusiva do arquivo,
+a funcionalidade realiza a gravação
+do conteúdo serializado.
+
+Caso ocorra uma falha durante a gravação,
+o exportador tenta fechar o arquivo
+e remover o destino criado.
+
+Quando a limpeza é bem-sucedida,
+o erro original é propagado.
+
+Entre as falhas simuladas nos testes estão:
+
+- Falha de escrita.
+- Falta de espaço em disco.
+- Falha de entrada e saída.
+- Falha de fechamento do arquivo.
+- Falha durante a remoção do arquivo.
+
+### 24.22. Tratamento de falhas múltiplas
+
+Caso uma falha de gravação ou fechamento
+seja acompanhada por falhas adicionais
+durante a limpeza, o exportador utiliza
+AggregateError.
+
+O erro agregado preserva os erros
+identificados durante a operação.
+
+Essa estratégia evita ocultar falhas
+secundárias relacionadas ao fechamento
+ou à remoção do arquivo.
+
+Uma falha de limpeza pode resultar
+na permanência de um arquivo incompleto.
+
+### 24.23. Limitações de atomicidade e durabilidade
+
+A implementação utiliza gravação direta
+em um arquivo criado exclusivamente.
+
+A funcionalidade não implementa:
+
+- Publicação atômica por arquivo temporário.
+- Sincronização física obrigatória com fsync.
+- Recuperação automática de arquivos parciais.
+- Garantia de durabilidade após queda de energia.
+- Controle de concorrência distribuído.
+
+Uma interrupção abrupta do processo
+pode deixar um arquivo incompleto.
+
+A limpeza implementada depende da possibilidade
+de tratamento da falha pelo processo.
+
+A existência do arquivo não deve ser utilizada
+isoladamente como prova de conclusão
+bem-sucedida da exportação.
+
+### 24.24. Requisitos de segurança do diretório
+
+A exportação deve utilizar diretórios
+controlados e confiáveis.
+
+A implementação não foi projetada
+para receber caminhos arbitrários
+de usuários externos não confiáveis.
+
+Não existe confinamento obrigatório
+em um diretório raiz de armazenamento.
+
+A resolução de caminhos não impede
+todas as formas de redirecionamento
+por links em diretórios intermediários.
+
+A limpeza de arquivos após falhas
+utiliza o caminho do destino.
+
+Em diretórios manipulados simultaneamente
+por terceiros, essa estratégia pode
+apresentar condições de corrida relacionadas
+à substituição do caminho.
+
+Por esse motivo, o acesso ao diretório
+deve ser restrito a processos autorizados.
+
+### 24.25. Integração com a CLI
+
+A funcionalidade foi integrada ao script:
+
+`scripts/analyze-refund-logs.js`
+
+A exportação é habilitada explicitamente
+pela opção:
+
+```text
+--output <caminho>
+```
+
+A opção somente é aceita
+no modo operacional.
+
+Os modos simples e com manifesto
+sem análise operacional permanecem
+sem suporte à exportação.
+
+### 24.26. Argumentos da CLI operacional
+
+A CLI utiliza os seguintes argumentos:
+
+| Argumento     | Obrigatório | Descrição                    |
+| ------------- | ----------- | ---------------------------- |
+| logs          | Sim         | Arquivo de registros JSONL   |
+| manifesto     | Sim         | Manifesto de execuções       |
+| --operational | Sim         | Habilita análise operacional |
+| --reference   | Sim         | Referência temporal UTC      |
+| --output      | Não         | Destino JSON da exportação   |
+
+As opções podem ser informadas
+em diferentes posições na linha de comando.
+
+Os argumentos posicionais mantêm
+a ordem de logs e manifesto.
+
+Caminhos contendo espaços devem
+ser informados entre aspas.
+
+Opções duplicadas são rejeitadas.
+
+A opção --output exige um valor válido
+e não aceita a forma --output=valor.
+
+Caminhos relativos iniciados por hífen
+devem utilizar um prefixo de caminho,
+como ./, para evitar interpretação
+como opção da CLI.
+
+### 24.27. Exemplo de exportação operacional
+
+Preparação do diretório local:
+
+```powershell
+New-Item -ItemType Directory `
+  -Path .\reports\refund-reconciliation `
+  -Force
+```
+
+Exemplo de execução:
+
+```powershell
+node .\scripts\analyze-refund-logs.js `
+  ".\logs\reconciliacao.jsonl" `
+  ".\manifesto.json" `
+  --operational `
+  --reference "2026-11-26T20:45:00.000Z" `
+  --output ".\reports\refund-reconciliation\relatorio.json"
+```
+
+Os caminhos dos arquivos de entrada
+são exemplos e devem ser substituídos
+pelos caminhos reais dos registros
+e do manifesto operacional.
+
+O comando realiza somente análise
+e exportação local de informações.
+
+### 24.28. Utilização pelo script npm
+
+A exportação também pode ser utilizada
+pelo script npm existente.
+
+```powershell
+npm run --silent analyze:refund-logs -- `
+  ".\logs\reconciliacao.jsonl" `
+  ".\manifesto.json" `
+  --operational `
+  --reference "2026-11-26T20:45:00.000Z" `
+  --output ".\reports\refund-reconciliation\relatorio.json"
+```
+
+O parâmetro --silent evita mensagens
+adicionais do npm na saída padrão.
+
+A execução direta pelo Node.js também
+permite obter a saída JSON da CLI.
+
+### 24.29. Códigos de saída
+
+A integração preserva os códigos
+de saída da análise operacional.
+
+| Código | Descrição                                                     |
+| ------ | ------------------------------------------------------------- |
+| 0      | Relatório aprovado e exportação concluída, quando solicitada  |
+| 1      | Relatório reprovado e exportação concluída, quando solicitada |
+| 2      | Falha de argumentos, análise ou exportação                    |
+
+Quando a exportação não é solicitada,
+os códigos anteriores são preservados.
+
+Uma falha de exportação possui prioridade
+sobre o resultado de aprovação do relatório.
+
+Um relatório reprovado cuja exportação
+falhe retorna código 2.
+
+### 24.30. Exportação de relatórios reprovados
+
+Relatórios operacionais reprovados
+também podem ser exportados.
+
+A funcionalidade preserva:
+
+- Indicadores operacionais.
+- Diagnósticos identificados.
+- Inconsistências dos registros.
+- Resultados da análise.
+- Campo aprovado igual a false.
+
+Essa característica permite armazenar
+e investigar evidências de falhas.
+
+A exportação bem-sucedida de um relatório
+reprovado retorna código 1 pela CLI.
+
+A aprovação operacional não representa
+confirmação de sucesso financeiro.
+
+### 24.31. Saída padrão e saída de erros
+
+Quando a exportação é solicitada,
+a CLI aguarda a conclusão da operação
+antes de publicar o relatório.
+
+Após uma exportação bem-sucedida,
+o conteúdo JSON é publicado na saída padrão.
+
+Os metadados internos da exportação
+não são adicionados ao relatório.
+
+Quando ocorre uma falha de exportação,
+a CLI registra uma mensagem na saída de erros
+e retorna código 2.
+
+Nesse cenário, o relatório não é publicado
+na saída padrão.
+
+### 24.32. Compatibilidade com os modos anteriores
+
+A opção de exportação é facultativa.
+
+Sem a opção --output:
+
+- Nenhum arquivo de relatório é criado.
+- O contrato operacional permanece inalterado.
+- Os códigos de saída permanecem inalterados.
+- Os modos anteriores continuam disponíveis.
+
+A implementação não altera o contrato
+de execução financeira da reconciliação.
+
+### 24.33. Proteção dos relatórios no Git
+
+O diretório recomendado para armazenamento
+local dos relatórios é:
+
+```text
+reports/refund-reconciliation/
+```
+
+A seguinte regra foi adicionada ao .gitignore:
+
+```gitignore
+/reports/refund-reconciliation/
+```
+
+Essa configuração evita a inclusão
+automática de novos relatórios locais
+desse diretório no versionamento.
+
+A regra não protege automaticamente
+arquivos exportados para outros locais.
+
+Também não remove arquivos anteriormente
+versionados nem impede inclusões forçadas.
+
+Relatórios operacionais devem ser tratados
+como informações potencialmente sensíveis.
+
+### 24.34. Testes automatizados do exportador
+
+Os testes permanentes foram adicionados em:
+
+`tests/refund-reconciliation.export.test.js`
+
+Os cenários contemplam:
+
+- Contrato público do exportador.
+- Validação estrutural do relatório.
+- Validação temporal.
+- Serialização JSON.
+- Codificação UTF-8.
+- Preservação do relatório original.
+- Validação de caminhos.
+- Prevenção de sobrescrita.
+- Preservação dos arquivos existentes.
+- Concorrência.
+- Caminhos equivalentes.
+- Links do sistema de arquivos.
+- Permissões de arquivos.
+
+O arquivo possui 125 testes cadastrados.
+
+No ambiente Windows utilizado,
+122 testes foram aprovados
+e três testes foram ignorados.
+
+### 24.35. Testes de falhas simuladas
+
+Os testes de falhas simuladas foram
+organizados em um arquivo independente:
+
+`tests/refund-reconciliation.export.failures.test.js`
+
+A separação permite utilizar mocks
+das operações do sistema de arquivos
+sem interferir nos testes de integração real.
+
+Os cenários verificam:
+
+- Falhas durante a abertura.
+- Falhas durante a gravação.
+- Falhas durante o fechamento.
+- Falhas durante a remoção.
+- Preservação do erro original.
+- Agregação de falhas múltiplas.
+- Ausência de limpeza indevida.
+- Ordem das operações.
+
+O arquivo possui 47 testes automatizados.
+
+Todos foram aprovados na regressão.
+
+### 24.36. Testes unitários da CLI
+
+O arquivo existente:
+
+`tests/analyze-refund-logs.script.test.js`
+
+recebeu 60 novos testes relacionados
+à exportação operacional.
+
+Foram verificados:
+
+- Argumentos válidos.
+- Argumentos inválidos.
+- Integração com o exportador.
+- Ordem de processamento.
+- Códigos de saída.
+- Falhas de exportação.
+- Bloqueio de processamento indevido.
+- Compatibilidade sem exportação.
+
+O arquivo passou de 92 para 152 testes.
+
+Todos os 152 testes foram aprovados.
+
+### 24.37. Testes de integração real da CLI
+
+O arquivo existente:
+
+`tests/analyze-refund-logs.integration.test.js`
+
+recebeu 24 novos testes de integração.
+
+Os testes utilizam subprocessos Node.js
+e arquivos temporários reais.
+
+Foram verificados:
+
+- Exportação de relatórios aprovados.
+- Exportação de relatórios reprovados.
+- Contrato JSON.
+- Codificação UTF-8.
+- Caminhos relativos e absolutos.
+- Caminhos com espaços e Unicode.
+- Preservação dos arquivos originais.
+- Prevenção de sobrescrita.
+- Argumentos inválidos.
+- Falhas reais de leitura.
+- Determinismo entre processos.
+
+O arquivo passou de 30 para 54 testes.
+
+Todos os 54 testes foram aprovados.
+
+### 24.38. Limitações dos testes no Windows
+
+Três testes foram ignorados
+no ambiente de desenvolvimento.
+
+Os cenários correspondem a:
+
+- Link simbólico para arquivo existente.
+- Link simbólico sem destino existente.
+- Verificação de permissões POSIX.
+
+Os testes de links simbólicos dependem
+das permissões disponíveis no Windows.
+
+A verificação de permissões POSIX
+não se aplica diretamente ao Windows.
+
+Esses testes permanecem cadastrados
+para execução em ambientes compatíveis.
+
+Os cenários ignorados não devem
+ser contabilizados como aprovados.
+
+### 24.39. Consolidação dos testes específicos
+
+| Grupo                   | Cadastrados | Aprovados | Ignorados |
+| ----------------------- | ----------: | --------: | --------: |
+| Exportador operacional  |         125 |       122 |         3 |
+| Falhas simuladas        |          47 |        47 |         0 |
+| Relatório consolidado   |         116 |       116 |         0 |
+| Testes unitários da CLI |         152 |       152 |         0 |
+| Integração real da CLI  |          54 |        54 |         0 |
+| Total                   |         494 |       491 |         3 |
+
+Os cinco arquivos específicos foram aprovados.
+
+Nenhum teste executado apresentou falha.
+
+A execução retornou código de saída 0.
+
+### 24.40. Evolução dos testes permanentes
+
+A etapa anterior possuía 1124 testes
+permanentes distribuídos em 43 arquivos.
+
+Após a implementação da exportação,
+o projeto passou a possuir 1380 testes
+permanentes distribuídos em 45 arquivos.
+
+| Indicador          | Anterior | Atual | Evolução |
+| ------------------ | -------: | ----: | -------: |
+| Testes cadastrados |     1124 |  1380 |      256 |
+| Arquivos de testes |       43 |    45 |        2 |
+
+O crescimento quantitativo dos testes
+cadastrados foi de aproximadamente 22,78%.
+
+A quantidade de testes não representa
+uma medição percentual de cobertura
+do código-fonte.
+
+### 24.41. Resultados da regressão consolidada
+
+A regressão geral foi executada após a conclusão
+da implementação, dos testes automatizados,
+da limpeza dos arquivos temporários
+e da atualização da documentação.
+
+A validação utilizou o reporter JSON do Vitest,
+permitindo a confirmação estruturada
+dos resultados da execução.
+
+| Indicador                           | Resultado |
+| ----------------------------------- | --------: |
+| Testes cadastrados                  |      1380 |
+| Testes aprovados                    |      1377 |
+| Testes reprovados                   |         0 |
+| Testes ignorados                    |         3 |
+| Testes TODO                         |         0 |
+| Arquivos de testes executados       |        45 |
+| Arquivos de testes aprovados        |        45 |
+| Arquivos de testes reprovados       |         0 |
+| Suítes contabilizadas pelo reporter |       209 |
+| Suítes aprovadas                    |       209 |
+| Suítes reprovadas                   |         0 |
+| Suítes pendentes                    |         0 |
+| Código de saída                     |         0 |
+
+A propriedade success do relatório JSON
+apresentou valor true.
+
+Todos os testes efetivamente executados
+foram aprovados.
+
+Os três testes ignorados correspondem
+às limitações do ambiente Windows
+documentadas na subseção 24.38.
+
+A quantidade de suítes contabilizadas
+pelo reporter não corresponde à quantidade
+de arquivos de testes.
+
+O relatório temporário do Vitest
+foi armazenado fora do repositório
+e removido após a coleta dos resultados.
+
+A regressão consolidada foi aprovada
+sem falhas nos testes executados.
+
+### 24.42. Preservação do ambiente financeiro
+
+Durante o desenvolvimento e a validação
+da funcionalidade, a autorização de
+reconciliação permaneceu desativada.
+
+```env
+ENABLE_REFUND_RECONCILIATION=false
+```
+
+A funcionalidade não exige:
+
+- Execução financeira da reconciliação.
+- Realização de pagamentos.
+- Solicitação de estornos.
+- Alteração de inscrições.
+- Migrações de banco de dados.
+- Instalação de novas dependências.
+- Ativação de agendadores automáticos.
+
+A validação automatizada não substitui
+a homologação financeira real.
+
+### 24.43. Recomendações operacionais
+
+Recomenda-se utilizar diretórios
+com acesso restrito e nomes de arquivos
+distintos para cada exportação.
+
+Antes de utilizar um relatório armazenado,
+deve-se verificar:
+
+- Conclusão bem-sucedida da exportação.
+- Validade do conteúdo JSON.
+- Compatibilidade da versão do contrato.
+- Referência temporal do relatório.
+- Resultado da análise operacional.
+- Existência de diagnósticos relevantes.
+
+Arquivos incompletos não devem ser
+utilizados como evidências conclusivas.
+
+A retenção, o backup, a distribuição
+e a remoção dos relatórios devem seguir
+as políticas operacionais da aplicação.
+
+### 24.44. Estado da funcionalidade
+
+A funcionalidade de exportação operacional
+foi implementada com suporte à persistência
+local de relatórios JSON.
+
+A implementação contempla:
+
+- Exportação explícita e opcional.
+- Validação estrutural.
+- Serialização UTF-8.
+- Preservação do contrato operacional.
+- Criação exclusiva de arquivos.
+- Prevenção de sobrescrita.
+- Tratamento de falhas.
+- Integração com a CLI.
+- Testes unitários.
+- Testes de concorrência.
+- Testes de falhas simuladas.
+- Testes de integração real.
+
+A exportação permanece independente
+da execução financeira da reconciliação.
+
+A funcionalidade não implementa
+armazenamento remoto, retenção automática,
+agendamento ou publicação atômica.
+
+Essas capacidades não fazem parte
+do escopo desta implementação.
